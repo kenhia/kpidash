@@ -1034,25 +1034,38 @@ ascending by `start`. Each bar has `id`, `host`, `name` (1-31 UTF-8
 characters), `start`, `end`, `state` (`done`, `working` or `waiting`),
 `shipped`, `overseer`, an optional `parent` naming another bar whose
 `overseer` is true, and an optional `provider` (`claude`, `ghcp`, `codex` or
-`other`; CD-31 addendum — absent or unknown reads as `other`). A running bar's
-`end` is the publish time.
+`other`; CD-31 addendum — absent or unknown reads as `other`), and optional
+`waits` (kdashdata 033, CD-31 addendum): `[start, end]` pairs, each at least
+30 min, inside the bar, ascending, at most 8 — stretches where neither the
+session nor any of its legs was working. A running bar's `end` is the publish
+time.
 
 **The dashboard only reads it.** Never hand-write a record to the live key;
 `tests/render_agents` draws target / mock / quiet / empty / nofeed / stale /
-crowded / legs / long / codex / live offline, and a test record belongs on a scratch Redis.
+crowded / legs / long / codex / waits / live offline, and a test record belongs on a scratch Redis.
 
 **Panel** (`src/agstate.c` model, `src/widgets/agents_card.c`): one `GET` per
 poll, parsed by libkdash (`kdash_parse_agents`). kpidash links `kdash_core`
 only, so it does its own GET rather than libkdash's `kdash_agents()`. hiredis
-returns the whole value (up to 64 KB) and agstate copies it unclamped.
+returns the whole value (about 85 KB at the schema's caps since `waits`) and
+agstate copies it unclamped.
 
 - **Right edges come from `kdash_agents_bar_end()`**, never re-derived, in
   the 3-hour detail area and the 24-hour day strip alike: a running bar
   reaches now only while the record is fresh.
 - **An old `ts` is a muted hint**, "as of 12m", never a reason to blank.
 - **Absent key, rejected record:** the last good record stays.
-- **What the parser dropped** (bad bars, past 96, unresolved parents) is one
-  log line when an adopted record has any, never panel text.
+- **What the parser dropped** (bad bars, past 96, unresolved parents, bad or
+  excess waits) is one log line when an adopted record has any, never panel
+  text.
+- **A wait** (sprint 051, WI #5050) is drawn in the bar's own colours
+  darkened halfway to black, in both views: in the detail area the fill and
+  the top and bottom border over the wait's stretch, so the bar still reads
+  as one with its legs hung under it; in the strip, that stretch of the lane.
+  A yellow bar's waits are dark yellow. ksitrep never sends the trailing
+  stretch of a `waiting` bar as a wait: that stretch is the yellow. No legend
+  item: the legend has no room left of the now line, and a darker run of a
+  bar reads without one.
 - **A Codex bar** (`provider: codex`, sprint 049) carries a Codex-green dot on
   a small Crust patch at its left end, before the name; every other provider
   is unmarked. Host keeps the border and fill, state keeps the fill. The dot

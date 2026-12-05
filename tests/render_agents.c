@@ -3,7 +3,7 @@
  * Not a test: a review tool, built with the full native tree (it needs LVGL),
  * so the card can be compared with the mock-up without a Pi.
  *
- *   render_agents <out.bmp> [target|mock|quiet|empty|nofeed|stale|crowded|legs|long|codex]
+ *   render_agents <out.bmp> [target|mock|quiet|empty|nofeed|stale|crowded|legs|long|codex|waits]
  *   render_agents <out.bmp> live <agents.json> [unix-time]
  *
  *   target   the v2 mock-up's day (agents-mockups-v2.html, `S`) at 13:05 on
@@ -26,6 +26,10 @@
  *   codex    Codex bars (sprint 049) on each fill — kubs0 working (green),
  *            kai finished, cleo needs-you (yellow) — beside Claude bars; one
  *            too short for its name, one shorter than its marker
+ *   waits    waits inside bars (sprint 051, WI #5050): an overseer idle
+ *            overnight and again in the detail window, a working bar with a
+ *            wait, a yellow bar with one, and a session that worked
+ *            throughout (no wait)
  * live reads a record from a file and draws it at the given time (default:
  * the clock). The zone is pinned to America/Los_Angeles, rpi53's. The canvas
  * is the card's whole AG_FRAME_W × 628 frame (2152 since sprint 047; 2528
@@ -90,18 +94,31 @@ static time_t g_midnight;
 /* Per-bar `provider`, parallel to the spec array `build` is given; NULL (the
  * default) leaves the field absent, as every record before CD-31's addendum. */
 static const char *const *g_prov;
+/* Per-bar waits, parallel likewise: up to two, in hours as a/b, {0, 0} none. */
+static const double (*g_wait)[2][2];
 
 static int build(char *buf, size_t cap, double ts, const spec_t *s, int n) {
     size_t k = (size_t)snprintf(buf, cap,
                                 "{\"ts\":%.1f,\"expected_refresh_s\":60,\"window_s\":86400,\"bars\":[",
                                 ts);
     for (int i = 0; i < n && k < cap; i++) {
-        char parent[96] = "";
+        char parent[320] = "";
         if (s[i].parent)
             snprintf(parent, sizeof(parent), ",\"parent\":\"%s\"", s[i].parent);
         if (g_prov && g_prov[i]) {
             size_t pl = strlen(parent);
             snprintf(parent + pl, sizeof(parent) - pl, ",\"provider\":\"%s\"", g_prov[i]);
+        }
+        char waits[160] = "";
+        for (int w = 0; g_wait && w < 2 && (g_wait[i][w][0] || g_wait[i][w][1]); w++) {
+            size_t wl = strlen(waits);
+            snprintf(waits + wl, sizeof(waits) - wl, "%s[%.1f,%.1f]",
+                     w ? "," : ",\"waits\":[", (double)g_midnight + g_wait[i][w][0] * 3600,
+                     (double)g_midnight + g_wait[i][w][1] * 3600);
+        }
+        if (waits[0]) {
+            size_t pl = strlen(parent);
+            snprintf(parent + pl, sizeof(parent) - pl, "%s]", waits);
         }
         k += (size_t)snprintf(buf + k, cap - k,
                               "%s{\"id\":\"%s\",\"host\":\"%s\",\"name\":\"%s\",\"start\":%.1f,"
@@ -219,10 +236,30 @@ static const spec_t CODEX[] = {
 };
 static const char *const CODEX_PROV[] = {"claude", "codex", "claude", "codex", "claude", "codex", "codex", "codex", "other"};
 
+/* Sprint 051: waits, at NOW_H (18:42). */
+static const spec_t WAITS[] = {
+    {"o", "cleo", "Kwebi redesign", -3.0, 18.2, "done", 0, 1, NULL},
+    {"l1", "kai", "kwebi", -2.75, -2.45, "done", 0, 0, "o"},
+    {"l2", "kai", "kwebi", 8.25, 8.4, "done", 1, 0, "o"},
+    {"y", "cleo", "agent-skills", 12.0, NOW_H, "waiting", 0, 0, NULL},
+    {"b", "kubs0", "klams", 14.0, NOW_H, "working", 0, 0, NULL},
+    {"w", "kai", "kpidash", 15.0, NOW_H, "working", 0, 0, NULL},
+    {"l3", "kai", "kwebi", 17.6, 18.1, "done", 1, 0, "o"},
+};
+static const double WAITS_W[][2][2] = {
+    {{-2.45, 8.25}, {15.9, 17.6}},
+    {{0}},
+    {{0}},
+    {{13.0, 14.5}},
+    {{0}},
+    {{16.2, 17.0}},
+    {{0}},
+};
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr,
-                "usage: %s out.bmp [target|mock|quiet|empty|nofeed|stale|crowded|legs|long|codex]\n"
+                "usage: %s out.bmp [target|mock|quiet|empty|nofeed|stale|crowded|legs|long|codex|waits]\n"
                 "       %s out.bmp live agents.json [unix-time]\n",
                 argv[0], argv[0]);
         return 2;
@@ -283,6 +320,10 @@ int main(int argc, char **argv) {
     } else if (strcmp(state, "codex") == 0) {
         g_prov = CODEX_PROV;
         ok = build(rec, sizeof(rec), (double)now, CODEX, (int)(sizeof(CODEX) / sizeof(CODEX[0]))) &&
+             ag_observe(rec) == 1;
+    } else if (strcmp(state, "waits") == 0) {
+        g_wait = WAITS_W;
+        ok = build(rec, sizeof(rec), (double)now, WAITS, (int)(sizeof(WAITS) / sizeof(WAITS[0]))) &&
              ag_observe(rec) == 1;
     } else if (strcmp(state, "long") == 0) {
         ok = build(rec, sizeof(rec), (double)now, LONG, (int)(sizeof(LONG) / sizeof(LONG[0]))) &&

@@ -13,7 +13,7 @@
 /* ---- the record ---- */
 
 /* The one instance, and a scratch to parse into so a rejected record never
- * touches it. Both static: 21,544 bytes each, never on the stack. */
+ * touches it. Both static: 34,608 bytes each, never on the stack. */
 static kdash_agents_t g_rec, g_scratch;
 static bool g_have;
 static unsigned g_gen;
@@ -289,6 +289,32 @@ static void name_forms(cand_t *k, const kdash_agent_bar_t *b, ag_measure_fn meas
     }
 }
 
+/* A bar's waits as x ranges (sprint 051): each clipped to the time the bar
+ * is drawn over, [s, e], then to its drawn edges [bx0, bx1), which may be
+ * wider than its time for a minimum-width bar. Thinner than AG_WAIT_MIN_PX
+ * after that is left out. */
+static int wait_spans(const kdash_agent_bar_t *b, double s, double e, double origin,
+                      double span, int32_t bx0, int32_t bx1, ag_span_t *out) {
+    int n = 0;
+    for (int i = 0; i < b->waits_count && i < KDASH_AGENTS_WAITS_MAX; i++) {
+        double ws = b->waits[i].start > s ? b->waits[i].start : s;
+        double we = b->waits[i].end < e ? b->waits[i].end : e;
+        if (we <= ws)
+            continue;
+        int32_t x0 = xof(ws, origin, span), x1 = xof(we, origin, span);
+        if (x0 < bx0)
+            x0 = bx0;
+        if (x1 > bx1)
+            x1 = bx1;
+        if (x1 - x0 < AG_WAIT_MIN_PX)
+            continue;
+        out[n].x0 = x0;
+        out[n].x1 = x1;
+        n++;
+    }
+    return n;
+}
+
 /* The day strip: every bar still in the 24 hours, in its host's lane. */
 static void strip(const kdash_agents_t *rec, time_t ws, time_t now, ag_view_t *v) {
     for (int i = 0; i < rec->bars_count && i < KDASH_AGENTS_BARS_MAX; i++) {
@@ -309,6 +335,7 @@ static void strip(const kdash_agents_t *rec, time_t ws, time_t now, ag_view_t *v
         }
         k->lane = ag_host_slot(b->host);
         k->waiting = b->state == KDASH_AGENT_WAITING;
+        k->nwaits = wait_spans(b, s, e, (double)ws, AG_WINDOW_S, k->x0, k->x1, k->waits);
     }
 }
 
@@ -418,6 +445,9 @@ void ag_view(time_t now, ag_measure_fn measure, void *ctx, ag_view_t *v) {
                           : c[j].form == NAME_OUT_CUT ? c[j].out_cut
                                                       : "";
         snprintf(a->label, sizeof(a->label), "%s", lbl);
+        const double bs = b->start < (double)nowm ? b->start : (double)nowm;
+        a->nwaits = wait_spans(b, bs > (double)ds ? bs : (double)ds, c[j].end, (double)ds,
+                               AG_DETAIL_S, a->x0, a->x1, a->waits);
     }
     for (int j = 0; j < n; j++)
         if (out[j] >= 0)

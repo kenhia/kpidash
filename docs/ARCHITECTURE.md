@@ -204,7 +204,9 @@ LVGL/DRM/KMS with no mouse or keyboard interaction.
     axis, where each name goes, the row packing with legs under their
     overseer, the grids, and the 24-hour day strip) and draws
     `widgets/agents_card.c` in row 2, columns 0-3 less one host column
-    (sprint 047). Read only. See CLIENT-PROTOCOL.md §8k (sprints 041, 042).
+    (sprint 047). A bar's `waits` (stretches with no work, sprint 051) draw
+    darkened in both views. Read only. See CLIENT-PROTOCOL.md §8k (sprints
+    041, 042, 051).
 18. **Apt-temps widget**: apt-temps writes `kpidash:apttemps:{slug}` per
     enabled sensor. Dashboard SCANs `kpidash:apttemps:*` each poll into the
     apt-temps registry; `atstate.c` turns a snapshot into three fixed zones
@@ -293,7 +295,7 @@ kpidash/
 │   ├── render_limits.c         # Offline render of the usage card, 9 states + gauge (tool)
 │   ├── render_korg_klams.c     # Offline render of the korg + klams card, 6 states (tool)
 │   ├── render_calendar.c       # Offline render of the time and calendar card, 7 states (tool)
-│   ├── render_agents.c         # Offline render of the Agents card, 9 states + live (tool)
+│   ├── render_agents.c         # Offline render of the Agents card, 11 states + live (tool)
 │   ├── render_apt_temps.c      # Offline render of the apt-temps widget, 6 states (tool + fit test)
 │   ├── render_service_card.c   # Offline render of service cards with title/lines/span, 5 states (tool + fit test, 048)
 │   └── render_lamp_panel.c     # Offline render of the lamp panel (either machine) after N status cards (tool + test)

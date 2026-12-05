@@ -340,6 +340,8 @@ if(TARGET lvgl)
         COMMAND render_agents ${CMAKE_CURRENT_BINARY_DIR}/render_agents_crowded.bmp crowded)
     add_test(NAME render_agents_long_names
         COMMAND render_agents ${CMAKE_CURRENT_BINARY_DIR}/render_agents_long.bmp long)
+    add_test(NAME render_agents_waits
+        COMMAND render_agents ${CMAKE_CURRENT_BINARY_DIR}/render_agents_waits.bmp waits)
 
     # Sprint 047 (WI #4848): offline render of the apt-temps widget in each
     # state it draws, for review. Also a test: the widest temperature, each

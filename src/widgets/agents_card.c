@@ -93,6 +93,14 @@ static lv_color_t mix(lv_color_t a, lv_color_t b, double t) {
     return lv_color_mix(a, b, (uint8_t)lround(t * 255));
 }
 
+/* A wait inside a bar (sprint 051, WI #5050) is the bar's own colours this
+ * far toward black: Ken's "noticeably toward black", about half. One
+ * constant for both views, pre-mixed and opaque like every other tint. */
+#define WAIT_KEEP 0.5
+static lv_color_t darken(lv_color_t c) {
+    return mix(c, lv_color_black(), WAIT_KEEP);
+}
+
 /* ---- Drawing helpers ---- */
 
 static void rect(lv_layer_t *layer, int32_t x, int32_t y, int32_t w, int32_t h, lv_color_t c,
@@ -336,9 +344,15 @@ static void draw_strip(lv_layer_t *layer, int32_t ox, int32_t oy, const ag_view_
             const ag_strip_t *b = &v->strip[i];
             if (b->waiting != (pass == 1))
                 continue;
-            rect(layer, ox + b->x0, oy + AG_STRIP_Y + b->lane * (AG_LANE_H + AG_LANE_GAP),
-                 b->x1 - b->x0, AG_LANE_H, b->waiting ? WS_COLOR_YELLOW : host_color(b->lane),
-                 LANE_R);
+            const int32_t ly = oy + AG_STRIP_Y + b->lane * (AG_LANE_H + AG_LANE_GAP);
+            const lv_color_t c = b->waiting ? WS_COLOR_YELLOW : host_color(b->lane);
+            rect(layer, ox + b->x0, ly, b->x1 - b->x0, AG_LANE_H, c, LANE_R);
+            /* Waits: the same lane, darkened, inside the rounded ends. */
+            for (int k = 0; k < b->nwaits; k++) {
+                const int32_t x0 = b->waits[k].x0 > b->x0 + LANE_R ? b->waits[k].x0 : b->x0 + LANE_R;
+                const int32_t x1 = b->waits[k].x1 < b->x1 - LANE_R ? b->waits[k].x1 : b->x1 - LANE_R;
+                rect(layer, ox + x0, ly, x1 - x0, AG_LANE_H, darken(c), 0);
+            }
         }
 }
 
@@ -355,6 +369,15 @@ static void draw_bar(lv_layer_t *layer, int32_t ox, int32_t oy, const ag_bar_t *
         fill = c;
     const int32_t x = ox + b->x0, y = oy + b->y, w = b->x1 - b->x0;
     ring_rect(layer, x, y, w, b->h, fill, c, BAR_BORDER, BAR_R, LV_BORDER_SIDE_FULL);
+    /* Waits (sprint 051): the stretch where nobody worked, fill and border
+     * both darkened, top and bottom border only so the bar still reads as
+     * one. Kept inside the rounded ends. */
+    for (int k = 0; k < b->nwaits; k++) {
+        const int32_t x0 = b->waits[k].x0 > b->x0 + BAR_R ? b->waits[k].x0 : b->x0 + BAR_R;
+        const int32_t x1 = b->waits[k].x1 < b->x1 - BAR_R ? b->waits[k].x1 : b->x1 - BAR_R;
+        ring_rect(layer, ox + x0, y, x1 - x0, b->h, darken(fill), darken(c), BAR_BORDER, 0,
+                  LV_BORDER_SIDE_TOP | LV_BORDER_SIDE_BOTTOM);
+    }
     /* Still in progress: the right end is square at the now line. A square
      * patch over the rounded end, bordered on three sides, does it with no
      * one-sided radius. */
