@@ -1240,20 +1240,26 @@ void redis_poll_calendar(void) { /* test stub */ }
 
 /* WI #4695: one GET of kdash:agents, read only — ksitrep's publisher owns it
  * (CD-31), on this same Redis like the other central keys. A full-cap record
- * is about 22 KB with ASCII names and up to 55 KB escaped; hiredis hands back
+ * is about 55 KB escaped, and about 85 KB once every bar carries 8 waits
+ * (kdashdata 033, sprint 051); hiredis hands back
  * the whole value and agstate keeps its own copy with no clamp. An unchanged
  * value costs one strcmp; an absent key or a failed command keeps the last
  * record; a record libkdash rejects is logged and skipped. What the parser
- * dropped from an adopted record (bad bars, past 96, unresolved parents) is a
- * log line on change, never panel text. */
+ * dropped from an adopted record (bad bars, past 96, unresolved parents, bad
+ * or excess waits) is a log line on change, never panel text. */
 #ifndef KPIDASH_TEST_STUBS
 static int observe_agents(const char *json) {
     int r = ag_observe(json);
     const kdash_agents_t *a = ag_record();
-    if (r == 1 && a && (a->bars_skipped || a->bars_truncated || a->parents_dropped))
-        fprintf(stderr, "redis: " KDASH_KEY_AGENTS " kept %d bar(s); %d skipped, %s, %d parent(s) dropped\n",
+    if (r == 1 && a &&
+        (a->bars_skipped || a->bars_truncated || a->parents_dropped || a->waits_skipped ||
+         a->waits_truncated))
+        fprintf(stderr,
+                "redis: " KDASH_KEY_AGENTS " kept %d bar(s); %d skipped, %s, %d parent(s) dropped, "
+                "%d wait(s) skipped%s\n",
                 a->bars_count, a->bars_skipped, a->bars_truncated ? "truncated" : "not truncated",
-                a->parents_dropped);
+                a->parents_dropped, a->waits_skipped,
+                a->waits_truncated ? ", waits truncated" : "");
     return r;
 }
 

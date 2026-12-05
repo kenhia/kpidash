@@ -36,8 +36,13 @@
  *   - the view moves once a minute: `now` is floored to the minute, so the
  *     now edge and everything packed against it change on the minute only.
  *
- * One kdash_agents_t (21,544 bytes) lives here as a static, with one static
- * scratch for parsing; nothing that size goes on the stack.
+ * Since sprint 051 (WI #5050) a bar may carry waits (CD-31 addendum,
+ * kdashdata 033): stretches of 30 min or more inside it where the session and
+ * its legs did no work. Both views carry them as x ranges inside the bar,
+ * and the card draws them darkened.
+ *
+ * One kdash_agents_t (34,608 bytes since the waits) lives here as a static,
+ * with one static scratch for parsing; nothing that size goes on the stack.
  *
  * Touched only from the LVGL thread, so there is no lock.
  */
@@ -123,6 +128,11 @@
 #define AG_STRIP_Y1 (AG_STRIP_Y + AG_LANES * AG_LANE_H + (AG_LANES - 1) * AG_LANE_GAP)
 #define AG_STRIP_MIN_W 4
 
+/* A wait narrower than this, after clipping to the drawn bar, is not drawn.
+ * A 30 min wait is ~347 px in the detail area and ~43 px in the strip, so
+ * only a wait clipped by a window edge gets this thin. */
+#define AG_WAIT_MIN_PX 2
+
 /* Host colour slot. Anything not named is AG_HOST_OTHER. */
 enum { AG_HOST_CLEO = 0, AG_HOST_KAI, AG_HOST_KUBS0, AG_HOST_OTHER };
 
@@ -132,6 +142,12 @@ enum {
     AG_QUIET,      /* bars in the strip, none in the last 3 hours        */
     AG_BARS,       /* bars in the detail area (and so in the strip)      */
 };
+
+/* A wait inside a bar (sprint 051): frame x, x1 exclusive, always inside
+ * its bar's [x0, x1). Ascending and not overlapping, as the record sends. */
+typedef struct {
+    int32_t x0, x1;
+} ag_span_t;
 
 typedef struct {
     int32_t x0, x1;     /* frame x, x1 exclusive: the bar's outer edges  */
@@ -148,6 +164,8 @@ typedef struct {
                            x0 - AG_LABEL_OUT_GAP; else inside             */
     char name[KDASH_AGENTS_NAME_MAX];
     char label[KDASH_AGENTS_NAME_MAX + 4]; /* "" when no name is drawn   */
+    int nwaits;         /* the waits inside the detail window (sprint 051) */
+    ag_span_t waits[KDASH_AGENTS_WAITS_MAX];
 } ag_bar_t;
 
 /* One bar of the day strip: no name, no border, no links. */
@@ -155,6 +173,8 @@ typedef struct {
     int32_t x0, x1;     /* frame x, x1 exclusive */
     uint8_t lane;       /* AG_HOST_*: lane y is AG_STRIP_Y + lane * (H + GAP) */
     bool waiting;       /* yellow */
+    int nwaits;         /* drawn darkened (sprint 051) */
+    ag_span_t waits[KDASH_AGENTS_WAITS_MAX];
 } ag_strip_t;
 
 typedef struct {

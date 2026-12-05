@@ -68,6 +68,10 @@ typedef struct {
     const char *parent;
 } spec_t;
 
+/* Up to two waits per bar, by the bar's index in the spec, in hours as a/b;
+ * {0, 0} is none (sprint 051). Zero, and so unused, unless a test sets it. */
+static double g_w[8][2][2];
+
 static time_t g_midnight;
 
 static char *build(double ts, const spec_t *s, int n) {
@@ -77,9 +81,16 @@ static char *build(double ts, const spec_t *s, int n) {
                                 "{\"ts\":%.1f,\"expected_refresh_s\":60,\"window_s\":86400,\"bars\":[",
                                 ts);
     for (int i = 0; i < n; i++) {
-        char parent[64] = "";
+        char parent[160] = "";
+        size_t pk = 0;
         if (s[i].parent)
-            snprintf(parent, sizeof(parent), ",\"parent\":\"%s\"", s[i].parent);
+            pk += (size_t)snprintf(parent, sizeof(parent), ",\"parent\":\"%s\"", s[i].parent);
+        for (int w = 0; w < 2 && (i < 8 && (g_w[i][w][0] || g_w[i][w][1])); w++)
+            pk += (size_t)snprintf(parent + pk, sizeof(parent) - pk, "%s[%.1f,%.1f]%s",
+                                   w ? "," : ",\"waits\":[",
+                                   (double)g_midnight + g_w[i][w][0] * 3600,
+                                   (double)g_midnight + g_w[i][w][1] * 3600,
+                                   w == 1 || !(g_w[i][1][0] || g_w[i][1][1]) ? "]" : "");
         k += (size_t)snprintf(buf + k, cap - k,
                               "%s{\"id\":\"%s\",\"host\":\"%s\",\"name\":\"%s\",\"start\":%.1f,"
                               "\"end\":%.1f,\"state\":\"%s\",\"shipped\":%s,\"overseer\":%s%s}",
@@ -186,7 +197,16 @@ static void test_schema(void) {
         ag_reset();
         int r = ag_observe(s);
         const kdash_agents_t *a = ag_record();
-        if (cJSON_IsString(why) && strstr(why->valuestring, "provider")) {
+        const cJSON *rec0 = cJSON_GetArrayItem(
+            cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(ex, "record"),
+                                             "bars"),
+            0);
+        if (cJSON_GetObjectItemCaseSensitive(rec0, "waits")) {
+            /* The CD-31 waits addendum (kdashdata 033): a bad wait is
+             * skipped and counted, and its bar is kept. */
+            CHECK(r == 1 && a && a->bars_count == 1 && a->waits_skipped > 0 &&
+                  a->bars[0].waits_count == 0);
+        } else if (cJSON_IsString(why) && strstr(why->valuestring, "provider")) {
             /* A writer obligation the reader tolerates (CD-31 addendum):
              * an unrecognized provider keeps the bar, read as `other`. */
             CHECK(r == 1 && a && a->bars_count == 1 &&
@@ -477,6 +497,81 @@ static void test_strip(void) {
     /* The lanes fit their band, which fits above the strip's labels. */
     CHECK(AG_STRIP_Y1 == 554);
     CHECK(AG_STRIP_Y1 + AG_STRIP_PAD <= AG_FRAME_H - 8);
+}
+
+/* ---- waits inside a bar (sprint 051, WI #5050) ---- */
+
+static void test_waits(void) {
+    /* The Kwebi night, 2026-11-24/25: one cleo overseer bar 21:00-09:10, a
+     * wait 21:31-08:15; a kai session that worked throughout; now 09:30. */
+    g_midnight = local(2026, 11, 24, 0, 0, 0);
+    const time_t now = local(2026, 11, 25, 9, 30, 0);
+    const spec_t S[] = {
+        {"kw", "cleo", "Kwebi redesign", 21.0, 33.0 + 10.0 / 60, "done", 0, 1, NULL},
+        {"busy", "kai", "kpidash", 30.0, 33.5, "working", 0, 0, NULL},
+    };
+    memset(g_w, 0, sizeof(g_w));
+    g_w[0][0][0] = 21.0 + 31.0 / 60;
+    g_w[0][0][1] = 32.25;
+    ag_reset();
+    char *s = build((double)now, S, 2);
+    CHECK(ag_observe(s) == 1);
+    free(s);
+    CHECK(ag_record()->bars[0].waits_count == 1 && ag_record()->waits_skipped == 0);
+    view(now);
+
+    /* The strip: 24 h from 09:30 on the 24th, 1 h = 86.67 px. The bar is
+     * 21:00-09:10, the wait 21:31-08:15. */
+    CHECK(g_v.nstrip == 2);
+    const ag_strip_t *k = &g_v.strip[0];
+    CHECK(k->lane == AG_HOST_CLEO && k->x0 == 36 + 997 && k->x1 == 36 + 2051);
+    CHECK(k->nwaits == 1);
+    CHECK(k->waits[0].x0 == 36 + 1041 && k->waits[0].x1 == 36 + 1972);
+    CHECK(g_v.strip[1].nwaits == 0);
+
+    /* The detail area, 06:30-09:30: the bar starts at the left edge, and so
+     * does its wait, which ends at 08:15 (105 min, 1213 px in). */
+    const ag_bar_t *b = find(&g_v, "Kwebi redesign", 0);
+    CHECK(b != NULL);
+    if (b) {
+        CHECK(b->x0 == AG_PLOT_X0 && b->x1 == 36 + 1849);
+        CHECK(b->nwaits == 1);
+        CHECK(b->waits[0].x0 == AG_PLOT_X0 && b->waits[0].x1 == 36 + 1213);
+    }
+    const ag_bar_t *w = find(&g_v, "kpidash", 0);
+    CHECK(w != NULL && w->nwaits == 0);
+
+    /* At 11:30 the wait has left the detail window (08:30-11:30): the bar
+     * keeps its last 40 minutes and none of the wait. The strip still has it. */
+    view(now + 2 * 3600);
+    b = find(&g_v, "Kwebi redesign", 0);
+    CHECK(b != NULL && b->nwaits == 0);
+    CHECK(g_v.strip[0].nwaits == 1);
+
+    /* Two waits, one clipped by the strip's left edge, one a sliver the
+     * window cuts to under AG_WAIT_MIN_PX: only what is visible counts. A
+     * yellow bar carries its waits too. */
+    const spec_t T[] = {
+        {"y", "kai", "agent-skills", 9.0, 33.5, "waiting", 0, 0, NULL},
+    };
+    memset(g_w, 0, sizeof(g_w));
+    g_w[0][0][0] = 9.0;
+    g_w[0][0][1] = 10.0;
+    g_w[0][1][0] = 12.0;
+    g_w[0][1][1] = 14.0;
+    ag_reset();
+    s = build((double)now, T, 1);
+    ag_observe(s);
+    free(s);
+    view(now);
+    k = &g_v.strip[0];
+    CHECK(k->waiting && k->x0 == AG_PLOT_X0);
+    /* 09:00-10:00 on the 24th: only 09:30-10:00 is in the window. */
+    CHECK(k->nwaits == 2 && k->waits[0].x0 == AG_PLOT_X0 && k->waits[0].x1 == 36 + 43);
+    CHECK(k->waits[1].x0 == 36 + 217 && k->waits[1].x1 == 36 + 390);
+    b = find(&g_v, "agent-skills", 0);
+    CHECK(b != NULL && b->nwaits == 0);
+    memset(g_w, 0, sizeof(g_w));
 }
 
 /* ---- the now edge moves once a minute, nothing else ---- */
@@ -831,6 +926,7 @@ int main(void) {
     test_target();
     test_outside_name();
     test_strip();
+    test_waits();
     test_minute();
     test_clipping();
     test_states();
