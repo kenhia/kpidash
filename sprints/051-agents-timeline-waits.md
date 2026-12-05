@@ -114,3 +114,46 @@ check can only show the other half: continuous sessions draw no wait.
 
 - ARCHITECTURE's tree said `render_agents` had "9 states". It had 10 before
   this sprint and has 11 now, and the tree says so.
+
+## Deployed
+
+2026-12-05, karc ship turn, on the overseer's clearance (korg:5053 comment
+5388), in this order:
+
+1. **kdashdata#34** squash-merged as `4385a7f`, and kai's checkout pulled.
+   Publish and deploy were skipped on the overseer's ruling. The `kdash-pub`
+   artifact version is computed from `publishers/rust/**`, which this sprint
+   did not touch, so `0.1.0-6381ec3` was already current.
+2. **kpidash pin** moved to `4385a7f` in `244aa92`. Its tree is identical to
+   the gated `fb2ed02`, and `just check` passed again.
+3. **ksitrep#12** squash-merged as `ae17038`. `just publish` published
+   `0.1.0-ae17038` and moved `latest` to it.
+4. **k-homelab `2bd350c`** (Branch A, ruling 6). It took two checks: the
+   first found leg k-homelab-1aaf2c still holding the lock, and the second,
+   after that leg shipped, found the lock free and the checkout clean on
+   `main`.
+   - `ksitrep_version` moved from `0.1.0-539d12b` to `0.1.0-ae17038`, with
+     changelog entries for kai and kubs0.
+   - Comparing the store's `SHA256SUMS`, only the binary differs.
+   - `bin/apply kai ksitrep` returned `changed` and restarted the daemon,
+     which now reports `0.1.0 (ae17038 2026-12-05)`. `bin/apply kubs0
+     ksitrep` returned `ok`. Both `bin/audit` runs report ksitrep ok.
+   - The k-homelab gate passed (458 tests). The commit was pushed, and the
+     checkout reads `## main...origin/main`.
+5. **kpidash#55** squash-merged as `b55c945`. `scripts/deploy.sh`
+   cross-built it and rpi53 reports `b55c945 (2026-12-05)`. The service is
+   active with NRestarts=0.
+   - The Pi link was rebuilt with no warnings.
+   - The journal showed no agents errors.
+6. **Live checks.** Both were run from kai, at 14:50 PST.
+   - **(a)** The `krpidss` crop, `sprints/planning/agents-waits-051-live.png`,
+     shows the running ktower, kvllm, kfdc and kpidash sessions and the
+     k-homelab leg (which had just shipped). None of them has a darkened
+     stretch, in the detail area or in the strip.
+   - **(b)** The merged ksitrep was run as `publish --dry-run` against a
+     fresh backup of the live store. It gave 26 bars and 0 waits, which is
+     correct, because no bar in the window holds a gap of 30 min or more.
+     Rendering that record through the shipped widget gave the same card.
+     Per ruling 1, the dimmed half is shown by the `waits` render
+     (`sprints/planning/agents-waits-051.png`). The first real gap of 30 min
+     or more will show itself on the panel.
