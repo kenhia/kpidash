@@ -1,7 +1,7 @@
 # 052 — Calendar card: a range as one stair-step border
 
 Proposal korg:5245 covers WI 5242. It is slice 3 of program korg:5246
-(calendar vacation border, Dec 22 – Jan 1), and ran as karc leg
+(calendar vacation border), and ran as karc leg
 `kpidash-57a1c5` on kai under an overseer, on branch
 `052-calendar-range-border`. The spec is Ken's 2026-12-09 mockup (img-1480 on
 WI 5242): the December 2026 card with one green outline hand-drawn around
@@ -85,8 +85,8 @@ ring, today's fill or a holiday's colour.
 
 ## Renders
 
-Both are 1264 × 628, attached to korg:5245: **vacation** img-1482 and
-**vacjan** img-1483.
+Both are 1264 × 628, attached to korg:5245: **vacation** img-1486 and
+**vacjan** img-1487 (re-rendered after the fixture repair; 1482/1483 deleted).
 
 - **vacation** matches the mockup's shape by eye: 22–26 Tue–Sat on one row,
   27–31 Sun–Thu on the next, one outline with the notch top-left (above
@@ -108,6 +108,23 @@ Both are 1264 × 628, attached to korg:5245: **vacation** img-1482 and
   034's range counterexamples arrived with the bump (each is a record whose
   bad range is skipped, not rejected). It now accepts a skipped or truncated
   range as the answer. The fix was mechanical and the gate proves it.
+
+- **Personal names and dates in a public repo** (overseer finding on
+  `94566c1`; house rule from korg WI 4664: real names and dates live in
+  korg's database, while tests and fixtures use made-up ones). This sprint's
+  DEC fixture had carried two real birthdays from the live card. Those are now
+  "Example birthday" and "Another birthday" on the same dates, so the layout
+  still matches the mockup. The range is no longer attributed to a person in
+  the render comment, `test_calstate.c` or CLIENT-PROTOCOL.md. The same rule
+  repaired two pre-existing fixtures, both on 11-27. In `render_calendar.c`,
+  NOV's real birthday is now "Example birthday", with the short label
+  "Example". In `test_calstate.c`, NOV's real birthday and its two assertions
+  are now "Example birthday". The gate proves the assertions, and
+  the re-rendered images replaced the earlier attachments. Left alone and
+  flagged instead: `sprints/planning/calendar-mockups.html` and
+  `sprints/040-calendar-card.md` still name a real birthday. Those are
+  historical design records, and scrubbing them (or git history) is a policy
+  call.
 
 ## Left for the ship turn
 

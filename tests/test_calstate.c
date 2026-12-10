@@ -60,14 +60,14 @@ static time_t local(int y, int m, int d, int hh, int mm, int ss, int isdst) {
     return mktime(&tm);
 }
 
-/* The handoff's example (korg:4671), with Ken's birthday on the 27th. */
+/* The handoff's example (korg:4671), with a made-up birthday on the 27th. */
 static const char *NOV =
     "{\"ts\":1794643200.5,\"expected_refresh_s\":3600,\"from\":\"2026-11-01\","
     "\"to\":\"2027-02-14\",\"days\":["
     "{\"date\":\"2026-11-11\",\"off\":false,\"holiday\":\"Veterans Day\",\"short\":\"Veterans\"},"
     "{\"date\":\"2026-11-25\",\"off\":true},"
     "{\"date\":\"2026-11-26\",\"off\":true,\"holiday\":\"Thanksgiving\",\"short\":\"Thanksgiving\"},"
-    "{\"date\":\"2026-11-27\",\"off\":true,\"special\":\"Ken's birthday\",\"short\":\"Bday\"},"
+    "{\"date\":\"2026-11-27\",\"off\":true,\"special\":\"Example birthday\",\"short\":\"Bday\"},"
     "{\"date\":\"2026-12-25\",\"off\":true,\"holiday\":\"Christmas Day\",\"short\":\"Christmas\"},"
     "{\"date\":\"2027-01-01\",\"off\":true,\"holiday\":\"New Year's Day\",\"short\":\"New Year\"},"
     "{\"date\":\"2027-01-18\",\"off\":false,\"holiday\":\"Martin Luther King Jr. Day\","
@@ -155,7 +155,7 @@ static void test_the_13th(void) {
     CHECK(STREQ(v.up[0].sub, "Wed \xC2\xB7 in 12 days"));
     CHECK(v.up[0].flags == CAL_OFF);
     CHECK(STREQ(v.up[1].label, "Thanksgiving") && STREQ(v.up[1].sub, "Thu \xC2\xB7 in 13 days"));
-    CHECK(STREQ(v.up[2].label, "Ken's birthday") && STREQ(v.up[2].sub, "Fri \xC2\xB7 in 14 days"));
+    CHECK(STREQ(v.up[2].label, "Example birthday") && STREQ(v.up[2].sub, "Fri \xC2\xB7 in 14 days"));
     CHECK(v.up[2].flags == (CAL_OFF | CAL_SPECIAL));
     /* The list runs past the month end, as far as the window goes. */
     CHECK(v.up[3].mday == 25 && STREQ(v.up[3].label, "Christmas Day"));
@@ -172,11 +172,11 @@ static void test_the_27th(void) {
     CHECK(v.cell[26] == (CAL_OFF | CAL_SPECIAL | CAL_TODAY));
     CHECK(v.cell[25] == (CAL_OFF | CAL_HOLIDAY | CAL_PAST));
     CHECK(v.nup == 4);
-    CHECK(STREQ(v.up[0].label, "Ken's birthday") && STREQ(v.up[0].sub, "Fri \xC2\xB7 today"));
+    CHECK(STREQ(v.up[0].label, "Example birthday") && STREQ(v.up[0].sub, "Fri \xC2\xB7 today"));
     CHECK(v.up[0].flags == (CAL_OFF | CAL_SPECIAL | CAL_TODAY));
     CHECK(STREQ(v.up[1].label, "Christmas Day"));
     CHECK(STREQ(v.up[2].label, "New Year's Day"));
-    /* A holiday Ken works: off false, so no tint, and the full name. */
+    /* A holiday that is worked: off false, so no tint, and the full name. */
     CHECK(STREQ(v.up[3].label, "Martin Luther King Jr. Day"));
     CHECK(v.up[3].flags == CAL_HOLIDAY);
     CHECK(STREQ(v.up[3].sub, "Mon \xC2\xB7 in 52 days"));
@@ -453,7 +453,7 @@ static void test_range_geometry(void) {
     CHECK(cal_range_edges(dec, 31, days(22, 31), e, 4) == 4); /* capped, never overrun */
 }
 
-/* The vacation, 2026-12-22..2027-01-01, in a record whose window starts after
+/* A two-row vacation range, 2026-12-22..2027-01-01, in a record whose window starts after
  * the range does (as on 1/1, once the window has rolled). */
 static const char *VAC =
     "{\"ts\":%.1f,\"expected_refresh_s\":3600,\"from\":\"%s\",\"to\":\"2027-03-15\","

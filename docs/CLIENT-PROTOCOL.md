@@ -995,7 +995,7 @@ entries ascending by date, each with a required boolean `off` and optional
 date. Inside the window a date with no entry is untagged; outside it a date is
 unknown. Since kdashdata 034 (CD-30 addendum) an optional `ranges` array,
 at most 16 `{start, end, kind, label?}` with inclusive TRUE dates that may
-lie outside the window, carries decorations such as Ken's vacation; kind
+lie outside the window, carries decorations such as a vacation range; kind
 `vacation` is the only one so far, and a reader skips one it does not know.
 
 **The dashboard only reads it.** Never hand-write a record to the live key;

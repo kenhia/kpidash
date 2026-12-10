@@ -17,9 +17,9 @@
  *   long     the 13th with names at the contract's 31-character bound,
  *            "Independence Day (observed)" and a 31-W worst case: each cut
  *            with an ellipsis before the grid
- *   vacation Wednesday 2026-12-09 19:50 with Ken's vacation range,
- *            2026-12-22..2027-01-01 (sprint 052, WI 5242): his mockup's
- *            December, the outline stepping from 22-26 to 27-31
+ *   vacation Wednesday 2026-12-09 19:50 with a vacation range,
+ *            2026-12-22..2027-01-01 (sprint 052, WI 5242): the mockup's
+ *            two-row range, Tue-Sat (22-26) then Sun-Thu (27-31)
  *   vacjan   the same range on Friday 2027-01-01 09:00, in a record whose
  *            window has rolled past the range's start: the 1st alone
  * The two vacation states also require the outline's green on the canvas.
@@ -83,7 +83,7 @@ static const char *NOV =
     "{\"date\":\"2026-11-11\",\"off\":false,\"holiday\":\"Veterans Day\",\"short\":\"Veterans\"},"
     "{\"date\":\"2026-11-25\",\"off\":true},"
     "{\"date\":\"2026-11-26\",\"off\":false,\"holiday\":\"Thanksgiving\",\"short\":\"Thanksgiving\"},"
-    "{\"date\":\"2026-11-27\",\"off\":true,\"special\":\"Lynn's birthday\",\"short\":\"Lynn\"},"
+    "{\"date\":\"2026-11-27\",\"off\":true,\"special\":\"Example birthday\",\"short\":\"Example\"},"
     "{\"date\":\"2026-12-25\",\"off\":true,\"holiday\":\"Christmas Day\",\"short\":\"Christmas\"},"
     "{\"date\":\"2027-01-01\",\"off\":true,\"holiday\":\"New Year's Day\",\"short\":\"New Year\"},"
     "{\"date\":\"2027-01-18\",\"off\":false,\"holiday\":\"Martin Luther King Jr. Day\","
@@ -109,17 +109,17 @@ static const char *LONG =
     "{\"date\":\"2026-11-18\",\"off\":false,\"holiday\":\"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW\"},"
     "{\"date\":\"2026-11-19\",\"off\":true,\"holiday\":\"New Year's Day (observed)\"}]}";
 
-/* Ken's December (his mockup, 2026-12-09) with the vacation range. The window
+/* A made-up December laid out like Ken's mockup, with a two-row range. The window
  * is `from` .. 2027-03-15; vacjan passes a later `from`, as the publisher's
  * window will have rolled by 1/1. */
 static const char *DEC =
     "{\"ts\":%.1f,\"expected_refresh_s\":3600,\"from\":\"%s\","
     "\"to\":\"2027-03-15\",\"days\":["
     "{\"date\":\"2026-12-08\",\"off\":false,\"special\":\"Example day\"},"
-    "{\"date\":\"2026-12-10\",\"off\":false,\"special\":\"Sandi's birthday\"},"
+    "{\"date\":\"2026-12-10\",\"off\":false,\"special\":\"Example birthday\"},"
     "{\"date\":\"2026-12-25\",\"off\":false,\"holiday\":\"Christmas Day\"},"
     "{\"date\":\"2027-01-01\",\"off\":false,\"holiday\":\"New Year's Day\"},"
-    "{\"date\":\"2027-01-04\",\"off\":false,\"special\":\"Mona's birthday\"},"
+    "{\"date\":\"2027-01-04\",\"off\":false,\"special\":\"Another birthday\"},"
     "{\"date\":\"2027-01-18\",\"off\":false,\"holiday\":\"Martin Luther King Jr. Day\"}],"
     "\"ranges\":[{\"start\":\"2026-12-22\",\"end\":\"2027-01-01\",\"kind\":\"vacation\"}]}";
 
