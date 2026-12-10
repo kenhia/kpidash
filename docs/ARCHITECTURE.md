@@ -294,7 +294,7 @@ kpidash/
 │   ├── render_weather.c        # Offline render of the weather filler, 4 states × 4 widths (tool)
 │   ├── render_limits.c         # Offline render of the usage card, 9 states + gauge (tool)
 │   ├── render_korg_klams.c     # Offline render of the korg + klams card, 6 states (tool)
-│   ├── render_calendar.c       # Offline render of the time and calendar card, 7 states (tool)
+│   ├── render_calendar.c       # Offline render of the time and calendar card, 10 states (tool)
 │   ├── render_agents.c         # Offline render of the Agents card, 11 states + live (tool)
 │   ├── render_apt_temps.c      # Offline render of the apt-temps widget, 6 states (tool + fit test)
 │   ├── render_service_card.c   # Offline render of service cards with title/lines/span, 5 states (tool + fit test, 048)
@@ -745,6 +745,17 @@ A 2×1 at the right end of row 2 (columns 4-5; "row 3" counting from one),
   Past days are dimmed. Every colour is pre-mixed once and drawn opaque.
 - **`off` is Ken's day off only.** A holiday he works has `off` false, so its
   cell has a rose number and no tint.
+- **Ranges (sprint 052).** Each `ranges` entry of a kind the card knows
+  (`vacation`, in the palette's green) is outlined as **one** shape around
+  its days in the visible month, stair-stepping across week rows as in Ken's
+  2026-12-09 mockup, clipped to the month. `calstate.c` turns each range into
+  a day mask (through libkdash's `kdash_calendar_range`) and
+  `cal_range_edges()` into the runs of its outline; the card draws them 4 px
+  wide, centred in the 6 px gutters, square-cornered, **before** the cells,
+  so a special-day ring, today's fill and a holiday's number all paint over
+  the line and none can be hidden. Overlapping ranges outline separately. A
+  range is not `off`; it has no coming-up entry; and it is gated like the
+  tags, so a window that no longer covers today draws none.
 - **Time.** "Today" is the panel's LOCAL date, and rpi53's zone is
   America/Los_Angeles, the zone every date in the feed is written in. The
   "in N days" count is by date number, not by seconds, so a 23- or 25-hour

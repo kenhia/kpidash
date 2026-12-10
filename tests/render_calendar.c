@@ -2,7 +2,7 @@
  * (sprint 040). Not a test: a review tool, built with the full native tree (it
  * needs LVGL), so the card can be compared with the mock-up without a Pi.
  *
- *   render_calendar <out.bmp> [now|d27|six|nofeed|stale|outdated]
+ *   render_calendar <out.bmp> [now|d27|six|nofeed|stale|outdated|long|vacation|vacjan]
  *   render_calendar <out.bmp> live <calendar.json> [unix-time]
  *
  * now, d27 and six are the mock-up's three states (calendar-mockups.html,
@@ -17,7 +17,13 @@
  *   long     the 13th with names at the contract's 31-character bound,
  *            "Independence Day (observed)" and a 31-W worst case: each cut
  *            with an ellipsis before the grid
- * Every state checks the 24 px gap between the coming-up text and the grid:
+ *   vacation Wednesday 2026-12-09 19:50 with Ken's vacation range,
+ *            2026-12-22..2027-01-01 (sprint 052, WI 5242): his mockup's
+ *            December, the outline stepping from 22-26 to 27-31
+ *   vacjan   the same range on Friday 2027-01-01 09:00, in a record whose
+ *            window has rolled past the range's start: the 1st alone
+ * The two vacation states also require the outline's green on the canvas.
+ * Every state checks the gap between the coming-up text and the grid:
  * a pixel there that is not the card's background fails the run.
  * live reads a record from a file and draws it at the given time (default:
  * the clock). The zone is pinned to America/Los_Angeles, rpi53's. The canvas
@@ -103,17 +109,32 @@ static const char *LONG =
     "{\"date\":\"2026-11-18\",\"off\":false,\"holiday\":\"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW\"},"
     "{\"date\":\"2026-11-19\",\"off\":true,\"holiday\":\"New Year's Day (observed)\"}]}";
 
-/* Frame x of the end of the coming-up text and of the grid: nothing may be
- * drawn between them (calendar_card.c UP_TEXT_MAX, GRID_X). */
+/* Ken's December (his mockup, 2026-12-09) with the vacation range. The window
+ * is `from` .. 2027-03-15; vacjan passes a later `from`, as the publisher's
+ * window will have rolled by 1/1. */
+static const char *DEC =
+    "{\"ts\":%.1f,\"expected_refresh_s\":3600,\"from\":\"%s\","
+    "\"to\":\"2027-03-15\",\"days\":["
+    "{\"date\":\"2026-12-08\",\"off\":false,\"special\":\"Example day\"},"
+    "{\"date\":\"2026-12-10\",\"off\":false,\"special\":\"Sandi's birthday\"},"
+    "{\"date\":\"2026-12-25\",\"off\":false,\"holiday\":\"Christmas Day\"},"
+    "{\"date\":\"2027-01-01\",\"off\":false,\"holiday\":\"New Year's Day\"},"
+    "{\"date\":\"2027-01-04\",\"off\":false,\"special\":\"Mona's birthday\"},"
+    "{\"date\":\"2027-01-18\",\"off\":false,\"holiday\":\"Martin Luther King Jr. Day\"}],"
+    "\"ranges\":[{\"start\":\"2026-12-22\",\"end\":\"2027-01-01\",\"kind\":\"vacation\"}]}";
+
+/* Frame x of the end of the coming-up text and of the grid's left outline: nothing may be
+ * drawn between them (calendar_card.c UP_TEXT_MAX; GRID_X less the gutter a
+ * range outline on the Sunday column occupies, px 475..478). */
 #define GAP_X0 456
-#define GAP_X1 480
+#define GAP_X1 475
 #define LIST_Y0 346
 #define LIST_Y1 (346 + 4 * 62)
 
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr,
-                "usage: %s out.bmp [now|d27|six|nofeed|stale|outdated|long]\n"
+                "usage: %s out.bmp [now|d27|six|nofeed|stale|outdated|long|vacation|vacjan]\n"
                 "       %s out.bmp live calendar.json [unix-time]\n",
                 argv[0], argv[0]);
         return 2;
@@ -144,6 +165,14 @@ int main(int argc, char **argv) {
     } else if (strcmp(state, "long") == 0) {
         now = local(2026, 11, 13, 18, 42);
         snprintf(rec, sizeof(rec), LONG, (double)now - 600);
+        if (cal_observe(rec) != 1) {
+            fprintf(stderr, "the built-in record was rejected\n");
+            return 1;
+        }
+    } else if (strcmp(state, "vacation") == 0 || strcmp(state, "vacjan") == 0) {
+        const bool jan = strcmp(state, "vacjan") == 0;
+        now = jan ? local(2027, 1, 1, 9, 0) : local(2026, 12, 9, 19, 50);
+        snprintf(rec, sizeof(rec), DEC, (double)now - 600, jan ? "2027-01-01" : "2026-12-01");
         if (cal_observe(rec) != 1) {
             fprintf(stderr, "the built-in record was rejected\n");
             return 1;
@@ -201,6 +230,21 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%d pixels drawn in the gap before the grid (x %d-%d)\n", stray, GAP_X0,
                 GAP_X1 - 1);
 
+    /* The vacation states must actually draw the outline: count its green
+     * (WS_COLOR_GREEN, 0xA6E3A1). */
+    bool green_ok = true;
+    if (strncmp(state, "vac", 3) == 0) {
+        int green = 0;
+        for (int y = 0; y < (int)snap->header.h; y++)
+            for (int x = 0; x < (int)snap->header.w; x++) {
+                const uint8_t *p = snap->data + (size_t)y * snap->header.stride + (size_t)x * 4;
+                green += p[0] == 0xA1 && p[1] == 0xE3 && p[2] == 0xA6;
+            }
+        green_ok = green > 1000;
+        if (!green_ok)
+            fprintf(stderr, "no range outline drawn (%d green pixels)\n", green);
+    }
+
     FILE *f = fopen(argv[1], "wb");
     bool ok = f && bmp_write_xrgb8888(f, snap->data, (int)snap->header.w, (int)snap->header.h,
                                       (int)snap->header.stride);
@@ -208,5 +252,5 @@ int main(int argc, char **argv) {
         fclose(f);
     lv_draw_buf_destroy(snap);
     cal_reset();
-    return ok && !stray ? 0 : 1;
+    return ok && !stray && green_ok ? 0 : 1;
 }

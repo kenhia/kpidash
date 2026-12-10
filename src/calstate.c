@@ -18,7 +18,7 @@ static const char *const WEEKDAYS[7] = {"Sunday",   "Monday", "Tuesday", "Wednes
 /* ---- the record ---- */
 
 /* The one instance, and a scratch to parse into so a rejected record never
- * touches it. Both static: 19,960 bytes each, never on the stack. */
+ * touches it. Both static: 22,464 bytes each, never on the stack. */
 static kdash_calendar_t g_cal, g_scratch;
 static bool g_have;
 static char *g_raw; /* the last value seen, so an unchanged poll is a strcmp */
@@ -148,6 +148,27 @@ void cal_view(time_t now, cal_view_t *v) {
         v->cell[day - 1] = f;
     }
 
+    /* Ranges: each one that touches this month, as a day mask. The helper
+     * answers per date; its pointer says which range, so a date inside two
+     * ranges lands in both masks and overlapping ranges draw on their own. */
+    if (tagged) {
+        uint32_t masks[KDASH_CALENDAR_RANGES_MAX] = {0};
+        for (int day = 1; day <= v->ndays; day++) {
+            char date[KDASH_DATE_MAX];
+            fmt_date(date, sizeof(date), y, m, day);
+            for (const kdash_calendar_range_t *r = kdash_calendar_range(cal, date, NULL); r;
+                 r = kdash_calendar_range(cal, date, r))
+                masks[r - cal->ranges] |= 1u << (day - 1);
+        }
+        for (int i = 0; i < cal->ranges_count && i < KDASH_CALENDAR_RANGES_MAX; i++) {
+            if (!masks[i])
+                continue;
+            v->range[v->nranges].kind = (uint32_t)cal->ranges[i].kind;
+            v->range[v->nranges].mask = masks[i];
+            v->nranges++;
+        }
+    }
+
     if (cal && kdash_cadence_stale(cal->ts, cal->expected_refresh_s, (long long)now,
                                    KDASH_CADENCE_GRACE_S)) {
         fmt_hint((double)now - cal->ts, v->hint, sizeof(v->hint));
@@ -191,4 +212,53 @@ void cal_view(time_t now, cal_view_t *v) {
     }
     if (v->nup == 0)
         snprintf(v->note, sizeof(v->note), "nothing tagged");
+}
+
+/* ---- range outlines ---- */
+
+static bool in_mask(int first_dow, int ndays, uint32_t mask, int row, int col) {
+    if (row < 0 || col < 0 || col > 6)
+        return false;
+    const int d = row * 7 + col - first_dow + 1;
+    return d >= 1 && d <= ndays && (mask >> (d - 1) & 1u);
+}
+
+int cal_range_edges(int first_dow, int ndays, uint32_t mask, cal_edge_t *out, int max) {
+    if (first_dow < 0 || first_dow > 6 || ndays < 1 || ndays > 31 || !out || max <= 0)
+        return 0;
+    const int rows = (first_dow + ndays + 6) / 7;
+    int n = 0;
+    /* Horizontal line r lies between rows r - 1 and r; a side is drawn where
+     * exactly one of the two cells is in the range. */
+    for (int r = 0; r <= rows; r++) {
+        for (int c = 0; c < 7;) {
+            if (in_mask(first_dow, ndays, mask, r - 1, c) == in_mask(first_dow, ndays, mask, r, c)) {
+                c++;
+                continue;
+            }
+            const int c0 = c;
+            while (c < 7 &&
+                   in_mask(first_dow, ndays, mask, r - 1, c) != in_mask(first_dow, ndays, mask, r, c))
+                c++;
+            if (n < max)
+                out[n++] = (cal_edge_t){0, (uint8_t)r, (uint8_t)c0, (uint8_t)c};
+        }
+    }
+    /* Vertical line c lies between columns c - 1 and c, within one row: the
+     * last day of a week and the first of the next are not side by side. */
+    for (int c = 0; c <= 7; c++) {
+        for (int r = 0; r < rows;) {
+            if (in_mask(first_dow, ndays, mask, r, c - 1) == in_mask(first_dow, ndays, mask, r, c)) {
+                r++;
+                continue;
+            }
+            const int r0 = r;
+            while (r < rows &&
+                   in_mask(first_dow, ndays, mask, r, c - 1) != in_mask(first_dow, ndays, mask, r, c))
+                r++;
+            if (n < max)
+                out[n++] = (cal_edge_t){1, (uint8_t)c, (uint8_t)r0, (uint8_t)r};
+        }
+    }
+    return n;
 }

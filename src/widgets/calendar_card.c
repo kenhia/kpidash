@@ -67,6 +67,12 @@
 #define TITLE_BASE 62
 #define CELL_R 10
 #define RING_W 4
+/* A range's outline (sprint 052): this wide, centred in the 6 px gutter, so
+ * it covers gutter px 1..4. Drawn BEFORE the cells, so a special day's ring
+ * (which reaches 2 px into the gutter), today's fill and a holiday's number
+ * all paint over it: by construction it can hide none of them. Square
+ * corners, as in Ken's mockup. */
+#define RANGE_W 4
 /* The clock's repaint rectangle, in the frame: the 96 px line and margin. */
 #define CLOCK_X0 30
 #define CLOCK_Y0 30
@@ -253,6 +259,60 @@ static void draw_left(lv_layer_t *layer, int32_t ox, int32_t oy, const cal_view_
 
 /* ---- Right column (mock-up `cardA`, `grid`) ---- */
 
+/* A range kind's colour, from the card's palette; false for a kind this card
+ * does not draw (the parser already drops kinds it does not know). */
+static bool range_color(uint32_t kind, lv_color_t *out) {
+    switch (kind) {
+    case KDASH_CALENDAR_RANGE_VACATION:
+        *out = WS_COLOR_GREEN;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The first pixel of the outline on grid line `i` (0..n) along one axis,
+ * where cell j spans [lround(o + j * pitch), lround(o + j * pitch + size)):
+ * centred in the gutter before cell i, or after the last cell for i == n.
+ * The same rounding draw_grid uses, so the line sits in the gutter it sees. */
+static int32_t range_line(int i, int n, double o, double size, double pitch) {
+    const int32_t g0 = i == 0 ? (int32_t)lround(o) - GRID_GAP
+                              : (int32_t)lround(o + (i - 1) * pitch + size);
+    const int32_t g1 = i == n ? (int32_t)lround(o + (n - 1) * pitch + size) + GRID_GAP
+                              : (int32_t)lround(o + i * pitch);
+    return g0 + (g1 - g0 - RANGE_W) / 2;
+}
+
+/* Each range as one outline (calstate's cal_range_edges): a run along a grid
+ * line, stretched over the gutter crossings at both ends so the runs meet in
+ * square corners and the stair-step reads as one shape. */
+static void draw_ranges(lv_layer_t *layer, int32_t ox, int32_t oy, const cal_view_t *v, double cw,
+                        double ch) {
+    for (int i = 0; i < v->nranges; i++) {
+        lv_color_t c;
+        if (!range_color(v->range[i].kind, &c))
+            continue;
+        cal_edge_t e[CAL_EDGES_MAX];
+        const int n = cal_range_edges(v->first_dow, v->ndays, v->range[i].mask, e, CAL_EDGES_MAX);
+        for (int j = 0; j < n; j++) {
+            /* x along columns, y along rows. */
+            int32_t x0, x1, y0, y1;
+            if (e[j].vertical) {
+                x0 = range_line(e[j].at, 7, GRID_X, cw, cw + GRID_GAP);
+                x1 = x0 + RANGE_W;
+                y0 = range_line(e[j].from, v->rows, GRID_Y, ch, ch + GRID_GAP);
+                y1 = range_line(e[j].to, v->rows, GRID_Y, ch, ch + GRID_GAP) + RANGE_W;
+            } else {
+                y0 = range_line(e[j].at, v->rows, GRID_Y, ch, ch + GRID_GAP);
+                y1 = y0 + RANGE_W;
+                x0 = range_line(e[j].from, 7, GRID_X, cw, cw + GRID_GAP);
+                x1 = range_line(e[j].to, 7, GRID_X, cw, cw + GRID_GAP) + RANGE_W;
+            }
+            rect(layer, ox + x0, oy + y0, x1 - x0, y1 - y0, c, 0);
+        }
+    }
+}
+
 static void draw_grid(lv_layer_t *layer, int32_t ox, int32_t oy, const cal_view_t *v) {
     static const char *const DOW[7] = {"S", "M", "T", "W", "T", "F", "S"};
     text_at(layer, FONT_TITLE, ox + GRID_X, oy + TITLE_BASE, v->title, WS_COLOR_BLUE,
@@ -264,6 +324,7 @@ static void draw_grid(lv_layer_t *layer, int32_t ox, int32_t oy, const cal_view_
     for (int i = 0; i < 7; i++)
         text_at(layer, FONT_HEAD, ox + GRID_X + (int32_t)lround(i * (cw + GRID_GAP) + cw / 2),
                 oy + GRID_Y - 12, DOW[i], WS_COLOR_MUTED, LV_TEXT_ALIGN_CENTER, 1);
+    draw_ranges(layer, ox, oy, v, cw, ch);
     for (int d = 1; d <= v->ndays; d++) {
         const int k = v->first_dow + d - 1;
         /* Round both edges, not the size, so the gaps stay even. */

@@ -306,6 +306,12 @@ if(TARGET lvgl)
     # pixel lands in the 24 px gap. Runs under check-warnings-full's ctest.
     add_test(NAME render_calendar_long_names
         COMMAND render_calendar ${CMAKE_CURRENT_BINARY_DIR}/render_calendar_long.bmp long)
+    # Sprint 052: the vacation outline in December 2026 and on 2027-01-01.
+    # Fails if the outline draws no green, or reaches the gap before the grid.
+    add_test(NAME render_calendar_vacation
+        COMMAND render_calendar ${CMAKE_CURRENT_BINARY_DIR}/render_calendar_vacation.bmp vacation)
+    add_test(NAME render_calendar_vacjan
+        COMMAND render_calendar ${CMAKE_CURRENT_BINARY_DIR}/render_calendar_vacjan.bmp vacjan)
 
     # Sprint 041: offline render of the Agents card in the mock-up's day and
     # the states it does not draw (empty, nofeed, stale, crowded, legs, long,

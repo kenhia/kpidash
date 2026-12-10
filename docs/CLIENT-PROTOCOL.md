@@ -993,11 +993,15 @@ redis-cli -h rpi53 GET kdash:klams:status
 entries ascending by date, each with a required boolean `off` and optional
 `holiday`, `special` and `short`. Every date is an America/Los_Angeles local
 date. Inside the window a date with no entry is untagged; outside it a date is
-unknown.
+unknown. Since kdashdata 034 (CD-30 addendum) an optional `ranges` array,
+at most 16 `{start, end, kind, label?}` with inclusive TRUE dates that may
+lie outside the window, carries decorations such as Ken's vacation; kind
+`vacation` is the only one so far, and a reader skips one it does not know.
 
 **The dashboard only reads it.** Never hand-write a record to the live key;
 `tests/render_calendar` draws now / d27 / six / nofeed / stale / outdated /
-live offline, and a test record belongs on a scratch Redis.
+long / vacation / vacjan / live offline, and a test record belongs on a
+scratch Redis.
 
 **Panel** (`src/calstate.c` model, `src/widgets/calendar_card.c`): one `GET`
 per poll, parsed by libkdash (`kdash_parse_calendar`). kpidash links
@@ -1013,6 +1017,10 @@ unclamped, so a full-cap record (about 9.4 KB) is read intact.
 - **Absent key, rejected record:** the last good record stays.
 - **The coming-up list** uses the full `special` name, else `holiday`, else
   "day off". `short` is not used on this card.
+- **A range is one green outline** (sprint 052) around its days in the
+  visible month, stepping across week rows, drawn in the gutters so it hides
+  no ring, fill or holiday colour. It is not `off`, adds no coming-up entry,
+  and is gated on the window like the tags.
 
 ```sh
 # What the card reads (rpi53 Redis needs auth) — read only
