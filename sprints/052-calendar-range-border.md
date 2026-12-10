@@ -135,3 +135,22 @@ Both are 1264 × 628, attached to korg:5245: **vacation** img-1486 and
   range (after korg:5244 ships).
 - The live 2027-01-01 panel is the program's soak, kpidash WI 5247. It is
   held by the overseer.
+
+## Deployed
+
+- **What:** `854aa78` (PR #56, squash of `94566c1`, `73ff096`, `e116e60`).
+- **Where and when:** rpi53, 2026-12-09 ~20:16 PST, via `scripts/deploy.sh` from
+  merged `main` on kai. There is no `.sprint-deploy`; the overseer's
+  clearance (comment 5448) asked for this deploy explicitly.
+- **Deploy script output:** cross-build clean, with no compiler or linker
+  warnings in the log (read by eye). `service active (NRestarts=0)`, and the
+  dashboard reports version `854aa78 (2026-12-10)`.
+- **Verified live:** a `krpidss` capture of the whole panel (img-148b) and
+  the calendar card cropped (img-148c), both on korg:5245. The card is
+  unchanged and healthy with no `ranges` on the live feed yet: December 2026
+  grid, today's fill on the 9th, rings on the 8th and 10th, the 25th's
+  holiday colour, and no outline. That is as expected: the range is seeded
+  through korg after korg:5244 ships. The rpidash tile also reads `854aa78`.
+- **Not yet verified:** the live outline. The overseer seeds the range and
+  takes the capture with the border. The live 2027-01-01 panel is soak
+  WI 5247.
