@@ -57,7 +57,7 @@ pre{margin:0;background:var(--base);border-radius:10px;padding:14px 16px;overflo
 <div class="wrap">
 <header>
   <h1>Time and calendar for row 3</h1>
-  <p class="lede">Four ways to draw it, with this month's real tags: the 25th and 27th as days off, the 26th as a holiday, and the 27th also as Lynn's birthday. Veterans Day on the 11th is there too, because the holidays are worked out by rule.</p>
+  <p class="lede">Four ways to draw it, with this month's tags (the birthday made up): the 25th and 27th as days off, the 26th as a holiday, and the 27th also as Example birthday. Veterans Day on the 11th is there too, because the holidays are worked out by rule.</p>
   <div class="how">
     <h3>To see it at the size it will be on the dashboard</h3>
     <p>Open this page on cleo's monitor 2, press <b>Actual pixels</b>, and set the browser zoom to 50%.</p>
@@ -112,10 +112,10 @@ pre{margin:0;background:var(--base);border-radius:10px;padding:14px 16px;overflo
   </div>
   <div class="open">
     <h3>Your days: one small list, one Redis record</h3>
-    <p>Days off and special days live in one plain file, one line per entry, with a yearly flag for birthdays so Lynn's is entered once. A small publisher merges that list with the computed holidays and writes one record to the dashboard's Redis. Asking an agent to "add the 27th as a day off" is then a one-line edit.</p>
+    <p>Days off and special days live in one plain file, one line per entry, with a yearly flag for birthdays so one is entered once. A small publisher merges that list with the computed holidays and writes one record to the dashboard's Redis. Asking an agent to "add the 27th as a day off" is then a one-line edit.</p>
 <pre><code>2026-11-25  off
 2026-11-27  off
-11-27       special  Lynn's birthday   # no year: repeats</code></pre>
+11-27       special  Example birthday   # no year: repeats</code></pre>
     <p>Where that file lives is the open choice. My pick is korg, as a small list it serves over its API, because you already reach korg from every machine and from your phone through the gate. The alternative is a file in a repo on kai.</p>
   </div>
   <div class="open">
@@ -130,7 +130,7 @@ pre{margin:0;background:var(--base);border-radius:10px;padding:14px 16px;overflo
     <li><b>The clock shows hours and minutes only.</b> No seconds and no blinking colon, so nothing on the card moves more than once a minute.</li>
     <li><b>The big clock needs a colon added to the 96 px digits font.</b> That font was built for weather with digits only. Card D uses a size the dashboard already has.</li>
     <li><b>Six-week months fit.</b> The rows get shorter; press "A six-week month" to see August 2026. The August tags are made up for the picture.</li>
-    <li><b>Card B's cell labels are short.</b> "Lynn", not "Lynn's birthday", so each tag carries an optional short name.</li>
+    <li><b>Card B's cell labels are short.</b> "Example", not "Example birthday", so each tag carries an optional short name.</li>
     <li><b>Colour:</b> blue is new on this dashboard and is this card's accent. Rose and yellow are used here for holiday and special, not as warnings.</li>
   </ul>
 </section>
@@ -151,7 +151,7 @@ const DOW=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday
 const D3=DOW.map(d=>d.slice(0,3));
 
 /* tagged days per month: day -> {off, hol, sp, short} */
-const NOV={11:{hol:'Veterans Day',short:'Veterans'},25:{off:1},26:{hol:'Thanksgiving',short:'Thanksgiving'},27:{off:1,sp:"Lynn's birthday",short:'Lynn'}};
+const NOV={11:{hol:'Veterans Day',short:'Veterans'},25:{off:1},26:{hol:'Thanksgiving',short:'Thanksgiving'},27:{off:1,sp:"Example birthday",short:'Example'}};
 const AUG={20:{off:1},21:{off:1},28:{sp:'Example day',short:'Example'}};
 const S={
   /* 24-hour time, zero-padded, no AM/PM (Ken, 2026-11-14) */

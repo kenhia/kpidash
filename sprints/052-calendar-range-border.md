@@ -120,11 +120,13 @@ Both are 1264 × 628, attached to korg:5245: **vacation** img-1486 and
   NOV's real birthday is now "Example birthday", with the short label
   "Example". In `test_calstate.c`, NOV's real birthday and its two assertions
   are now "Example birthday". The gate proves the assertions, and
-  the re-rendered images replaced the earlier attachments. Left alone and
-  flagged instead: `sprints/planning/calendar-mockups.html` and
-  `sprints/040-calendar-card.md` still name a real birthday. Those are
-  historical design records, and scrubbing them (or git history) is a policy
-  call.
+  the re-rendered images replaced the earlier attachments. The current copies
+  of the two historical design records,
+  `sprints/planning/calendar-mockups.html` and
+  `sprints/040-calendar-card.md`, were cleaned the same way on the overseer's
+  ruling. **Git history was not rewritten.** That is Ken's call, and the
+  overseer raised it with him. A tree-wide grep for the old names is now
+  empty.
 
 ## Left for the ship turn
 
