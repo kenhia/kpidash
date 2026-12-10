@@ -60,14 +60,14 @@ static time_t local(int y, int m, int d, int hh, int mm, int ss, int isdst) {
     return mktime(&tm);
 }
 
-/* The handoff's example (korg:4671), with Ken's birthday on the 27th. */
+/* The handoff's example (korg:4671), with a made-up birthday on the 27th. */
 static const char *NOV =
     "{\"ts\":1794643200.5,\"expected_refresh_s\":3600,\"from\":\"2026-11-01\","
     "\"to\":\"2027-02-14\",\"days\":["
     "{\"date\":\"2026-11-11\",\"off\":false,\"holiday\":\"Veterans Day\",\"short\":\"Veterans\"},"
     "{\"date\":\"2026-11-25\",\"off\":true},"
     "{\"date\":\"2026-11-26\",\"off\":true,\"holiday\":\"Thanksgiving\",\"short\":\"Thanksgiving\"},"
-    "{\"date\":\"2026-11-27\",\"off\":true,\"special\":\"Ken's birthday\",\"short\":\"Bday\"},"
+    "{\"date\":\"2026-11-27\",\"off\":true,\"special\":\"Example birthday\",\"short\":\"Bday\"},"
     "{\"date\":\"2026-12-25\",\"off\":true,\"holiday\":\"Christmas Day\",\"short\":\"Christmas\"},"
     "{\"date\":\"2027-01-01\",\"off\":true,\"holiday\":\"New Year's Day\",\"short\":\"New Year\"},"
     "{\"date\":\"2027-01-18\",\"off\":false,\"holiday\":\"Martin Luther King Jr. Day\","
@@ -117,7 +117,10 @@ static void test_schema(void) {
         cal_reset();
         int r = cal_observe(s);
         const kdash_calendar_t *c = cal_record();
-        CHECK(r == -1 || (c && c->days_skipped > 0 && c->days_count == 0));
+        /* Rejected, or the bad part dropped: a bad day is skipped, and since
+         * kdashdata 034 a bad range is skipped and a 17th is truncated. */
+        CHECK(r == -1 || (c && c->days_skipped > 0 && c->days_count == 0) ||
+              (c && (c->ranges_skipped > 0 || c->ranges_truncated)));
         free(s);
         n++;
     }
@@ -152,7 +155,7 @@ static void test_the_13th(void) {
     CHECK(STREQ(v.up[0].sub, "Wed \xC2\xB7 in 12 days"));
     CHECK(v.up[0].flags == CAL_OFF);
     CHECK(STREQ(v.up[1].label, "Thanksgiving") && STREQ(v.up[1].sub, "Thu \xC2\xB7 in 13 days"));
-    CHECK(STREQ(v.up[2].label, "Ken's birthday") && STREQ(v.up[2].sub, "Fri \xC2\xB7 in 14 days"));
+    CHECK(STREQ(v.up[2].label, "Example birthday") && STREQ(v.up[2].sub, "Fri \xC2\xB7 in 14 days"));
     CHECK(v.up[2].flags == (CAL_OFF | CAL_SPECIAL));
     /* The list runs past the month end, as far as the window goes. */
     CHECK(v.up[3].mday == 25 && STREQ(v.up[3].label, "Christmas Day"));
@@ -169,11 +172,11 @@ static void test_the_27th(void) {
     CHECK(v.cell[26] == (CAL_OFF | CAL_SPECIAL | CAL_TODAY));
     CHECK(v.cell[25] == (CAL_OFF | CAL_HOLIDAY | CAL_PAST));
     CHECK(v.nup == 4);
-    CHECK(STREQ(v.up[0].label, "Ken's birthday") && STREQ(v.up[0].sub, "Fri \xC2\xB7 today"));
+    CHECK(STREQ(v.up[0].label, "Example birthday") && STREQ(v.up[0].sub, "Fri \xC2\xB7 today"));
     CHECK(v.up[0].flags == (CAL_OFF | CAL_SPECIAL | CAL_TODAY));
     CHECK(STREQ(v.up[1].label, "Christmas Day"));
     CHECK(STREQ(v.up[2].label, "New Year's Day"));
-    /* A holiday Ken works: off false, so no tint, and the full name. */
+    /* A holiday that is worked: off false, so no tint, and the full name. */
     CHECK(STREQ(v.up[3].label, "Martin Luther King Jr. Day"));
     CHECK(v.up[3].flags == CAL_HOLIDAY);
     CHECK(STREQ(v.up[3].sub, "Mon \xC2\xB7 in 52 days"));
@@ -387,6 +390,143 @@ static void test_full_cap(void) {
     CHECK(c && STREQ(c->days[0].date, "2026-11-01"));
 }
 
+/* ---- ranges (CD-30 addendum; sprint 052, WI 5242) ---- */
+
+/* `exp` is the expected outline as "H<line>:<from>-<to>" / "V<col>:<from>-<to>"
+ * words in cal_range_edges' own order, so a whole shape reads as one string. */
+static bool edges_are(int first_dow, int ndays, uint32_t mask, const char *exp) {
+    cal_edge_t e[CAL_EDGES_MAX];
+    const int n = cal_range_edges(first_dow, ndays, mask, e, CAL_EDGES_MAX);
+    char got[512] = "";
+    size_t len = 0;
+    for (int i = 0; i < n; i++)
+        len += (size_t)snprintf(got + len, sizeof(got) - len, "%s%c%u:%u-%u", i ? " " : "",
+                                e[i].vertical ? 'V' : 'H', e[i].at, e[i].from, e[i].to);
+    if (strcmp(got, exp) != 0) {
+        fprintf(stderr, "  outline: got \"%s\"\n           want \"%s\"\n", got, exp);
+        return false;
+    }
+    return true;
+}
+
+/* Days lo..hi inclusive as a mask. */
+static uint32_t days(int lo, int hi) {
+    uint32_t m = 0;
+    for (int d = lo; d <= hi; d++)
+        m |= 1u << (d - 1);
+    return m;
+}
+
+static void test_range_geometry(void) {
+    /* December 2026 starts on a Tuesday: 31 days, 5 rows. */
+    const int dec = 2;
+    /* A single day, the 10th (row 1, Thursday). */
+    CHECK(edges_are(dec, 31, days(10, 10), "H1:4-5 H2:4-5 V4:1-2 V5:1-2"));
+    /* Inside one week: Tue 15 - Thu 17. */
+    CHECK(edges_are(dec, 31, days(15, 17), "H2:2-5 H3:2-5 V2:2-3 V5:2-3"));
+    /* Ken's mockup, 22-31: Tue-Sat then Sun-Thu, one shape with a notch at
+     * the top-left and another at the bottom-right. Eight runs, no line
+     * between the two rows where they overlap (Tue-Thu). */
+    CHECK(edges_are(dec, 31, days(22, 31),
+                    "H3:2-7 H4:0-2 H4:5-7 H5:0-5 V0:4-5 V2:3-4 V5:4-5 V7:3-4"));
+    /* Three rows: Thu 10 - Thu 24. */
+    CHECK(edges_are(dec, 31, days(10, 24),
+                    "H1:4-7 H2:0-4 H3:5-7 H4:0-5 V0:2-4 V4:1-2 V5:3-4 V7:1-3"));
+    /* Sunday to Saturday, two full weeks: a plain rectangle. */
+    CHECK(edges_are(dec, 31, days(6, 19), "H1:0-7 H3:0-7 V0:1-3 V7:1-3"));
+    /* The whole month. */
+    CHECK(edges_are(dec, 31, days(1, 31),
+                    "H0:2-7 H1:0-2 H4:5-7 H5:0-5 V0:1-5 V2:0-1 V5:4-5 V7:0-4"));
+    /* Clipped at the month's start (days 1-3) and its end (28-31). */
+    CHECK(edges_are(dec, 31, days(1, 3), "H0:2-5 H1:2-5 V2:0-1 V5:0-1"));
+    CHECK(edges_are(dec, 31, days(28, 31), "H4:1-5 H5:1-5 V1:4-5 V5:4-5"));
+    /* January 2027 starts on a Friday: the 1st alone, top row. */
+    CHECK(edges_are(5, 31, days(1, 1), "H0:5-6 H1:5-6 V5:0-1 V6:0-1"));
+    /* Saturday then Sunday: the 5th and 6th of December sit on different
+     * rows and are NOT side by side, so they outline as two squares. */
+    CHECK(edges_are(dec, 31, days(5, 6), "H0:6-7 H1:0-1 H1:6-7 H2:0-1 V0:1-2 V1:1-2 V6:0-1 V7:0-1"));
+    /* Nothing, and bad input. */
+    CHECK(edges_are(dec, 31, 0, ""));
+    cal_edge_t e[4];
+    CHECK(cal_range_edges(7, 31, days(1, 1), e, 4) == 0);
+    CHECK(cal_range_edges(dec, 32, days(1, 1), e, 4) == 0);
+    CHECK(cal_range_edges(dec, 31, days(22, 31), e, 4) == 4); /* capped, never overrun */
+}
+
+/* A two-row vacation range, 2026-12-22..2027-01-01, in a record whose window starts after
+ * the range does (as on 1/1, once the window has rolled). */
+static const char *VAC =
+    "{\"ts\":%.1f,\"expected_refresh_s\":3600,\"from\":\"%s\",\"to\":\"2027-03-15\","
+    "\"days\":[{\"date\":\"2026-12-25\",\"off\":true,\"holiday\":\"Christmas Day\"}],"
+    "\"ranges\":[%s]}";
+
+static void observe_vac(time_t now, const char *from, const char *ranges) {
+    static char rec[2048];
+    snprintf(rec, sizeof(rec), VAC, (double)now - 60, from, ranges);
+    cal_reset();
+    CHECK(cal_observe(rec) == 1);
+}
+
+static void test_range_view(void) {
+    const char *vac = "{\"start\":\"2026-12-22\",\"end\":\"2027-01-01\",\"kind\":\"vacation\"}";
+    cal_view_t v;
+
+    /* December: clipped at the month's end, the 25th still a holiday. */
+    time_t dec9 = local(2026, 12, 9, 19, 50, 0, -1);
+    observe_vac(dec9, "2026-12-01", vac);
+    cal_view(dec9, &v);
+    CHECK(v.nranges == 1);
+    CHECK(v.range[0].kind == KDASH_CALENDAR_RANGE_VACATION);
+    CHECK(v.range[0].mask == days(22, 31));
+    CHECK(v.cell[24] & CAL_HOLIDAY);
+    CHECK(!(v.cell[21] & CAL_OFF)); /* a range is not `off` (CD-30 addendum) */
+
+    /* January 1st: a range that began before the window and the month. */
+    time_t jan1 = local(2027, 1, 1, 9, 0, 0, -1);
+    observe_vac(jan1, "2027-01-01", vac);
+    cal_view(jan1, &v);
+    CHECK(v.nranges == 1 && v.range[0].mask == days(1, 1));
+
+    /* February: the range is in the record but not in this month. */
+    time_t feb = local(2027, 2, 3, 9, 0, 0, -1);
+    observe_vac(feb, "2027-01-01", vac);
+    cal_view(feb, &v);
+    CHECK(v.nranges == 0);
+
+    /* The whole month, from a range running past both ends. */
+    observe_vac(dec9, "2026-12-01",
+                "{\"start\":\"2026-11-20\",\"end\":\"2027-01-05\",\"kind\":\"vacation\"}");
+    cal_view(dec9, &v);
+    CHECK(v.nranges == 1 && v.range[0].mask == days(1, 31));
+
+    /* Overlapping ranges stay separate, in the feed's order. */
+    observe_vac(dec9, "2026-12-01",
+                "{\"start\":\"2026-12-14\",\"end\":\"2026-12-18\",\"kind\":\"vacation\"},"
+                "{\"start\":\"2026-12-17\",\"end\":\"2026-12-23\",\"kind\":\"vacation\","
+                "\"label\":\"Trip\"}");
+    cal_view(dec9, &v);
+    CHECK(v.nranges == 2);
+    CHECK(v.range[0].mask == days(14, 18) && v.range[1].mask == days(17, 23));
+
+    /* An unknown kind is skipped by the parser (slice 1's rule): no outline,
+     * and the record still stands. */
+    observe_vac(dec9, "2026-12-01",
+                "{\"start\":\"2026-12-14\",\"end\":\"2026-12-18\",\"kind\":\"sabbatical\"}");
+    cal_view(dec9, &v);
+    CHECK(v.nranges == 0 && cal_record()->ranges_skipped == 1);
+
+    /* No `ranges` at all draws what the card always drew. */
+    cal_reset();
+    CHECK(cal_observe(NOV) == 1);
+    cal_view(local(2026, 11, 13, 18, 42, 7, -1), &v);
+    CHECK(v.nranges == 0);
+
+    /* Gated like the tags: a window that no longer covers today draws none. */
+    observe_vac(dec9, "2026-12-01", vac);
+    cal_view(local(2027, 3, 20, 9, 0, 0, -1), &v);
+    CHECK(v.nranges == 0);
+}
+
 int main(void) {
     setenv("TZ", "America/Los_Angeles", 1);
     tzset();
@@ -402,6 +542,8 @@ int main(void) {
     test_old_ts();
     test_window_passed();
     test_full_cap();
+    test_range_geometry();
+    test_range_view();
     cal_reset();
     printf("test_calstate: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;

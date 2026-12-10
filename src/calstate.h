@@ -25,8 +25,14 @@
  *   - the only stale condition is a window that no longer covers today, and
  *     then the grid and weekends draw untagged — the card never reflows.
  *
- * One kdash_calendar_t (19,960 bytes since kdashdata 026) lives here as a static, with one static
- * scratch for parsing; nothing that size goes on the stack per frame.
+ * One kdash_calendar_t (22,464 bytes since kdashdata 034's `ranges`) lives here as a static, with
+ * one static scratch for parsing; nothing that size goes on the stack per frame.
+ *
+ * Ranges (CD-30 addendum, kdashdata 034; sprint 052): each range that touches
+ * the visible month becomes a day mask, and cal_range_edges() turns a mask
+ * into the outline the card draws in the gutters: one connected stair-step
+ * per range, never a box per day. Gated like the tags: no ranges while the
+ * window does not cover today.
  *
  * Touched only from the LVGL thread, so there is no lock.
  */
@@ -56,6 +62,13 @@ typedef struct {
     char sub[32];   /* "Thu · in 13 days" / "Fri · today" / "Sat · tomorrow" */
 } cal_upcoming_t;
 
+/* One range, clipped to the visible month: bit (d - 1) set for each day d in
+ * it. Widened to uint32_t so the struct has no padding for memcmp to see. */
+typedef struct {
+    uint32_t kind; /* kdash_calendar_range_kind_t */
+    uint32_t mask;
+} cal_range_t;
+
 typedef struct {
     /* Left column. */
     char time[6];     /* "18:42", 24-hour, zero-padded */
@@ -72,7 +85,30 @@ typedef struct {
     int ndays;        /* 28..31 */
     int rows;         /* 4..6 */
     uint8_t cell[31]; /* flags for day 1..ndays at [0..ndays-1] */
+    int nranges;      /* ranges touching this month, in the feed's order */
+    cal_range_t range[KDASH_CALENDAR_RANGES_MAX];
 } cal_view_t;
+
+/* One straight run of a range's outline, in grid-line coordinates: vertical
+ * grid line c (0..7) lies left of column c, horizontal line r (0..rows) above
+ * row r. A horizontal edge runs along line `at` from column line `from` to
+ * `to`; a vertical one along column line `at` from row line `from` to `to`.
+ * from < to always. */
+typedef struct {
+    uint8_t vertical;
+    uint8_t at;
+    uint8_t from;
+    uint8_t to;
+} cal_edge_t;
+
+/* Enough for any mask: a 31-day month has at most 4 * 31 unit sides. */
+#define CAL_EDGES_MAX 124
+
+/* The outline of `mask` (bit d - 1 = day d) in a Sunday-first grid whose 1st
+ * falls on `first_dow`: every cell side whose neighbour across it is out of
+ * the range, collinear neighbours merged into one run. Horizontal runs first,
+ * by line then column; then vertical, by column then row. Returns the count. */
+int cal_range_edges(int first_dow, int ndays, uint32_t mask, cal_edge_t *out, int max);
 
 /* Feed one GET: NULL means the key is absent. Returns 1 when the record
  * changed, 0 when nothing did, -1 when it was rejected (the caller logs it;

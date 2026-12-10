@@ -117,7 +117,7 @@ with `cal-A-24h.png` and `cal-d27.png` (ignoring the AM/PM in the second).
   as in the mock-up's NOV, which tags it as a holiday only. The 27th is
   tinted with the yellow ring. Coming up lists the 25th, 26th, 27th and
   Christmas, so the list runs into December.
-- **d27**: 09:15. The 27th is solid blue with the ring, and "Lynn's birthday,
+- **d27**: 09:15. The 27th is solid blue with the ring, and "Example birthday,
   Fri · today" is first in the list.
 - **six**: August 2026 in six shorter rows inside the same box.
 - **stale**: the now record, read 3 h 5 m after its `ts`. It shows "as of 3h"
@@ -136,7 +136,7 @@ The live key was absent, so the tags were proved against a **scratch Redis**
 The schema's first example, with `ts` set to the moment, was `SET` there,
 read back with `GET` and rendered `live` at that time (01:11 PST,
 14 November). The render shows the 11th, 25th, 26th and 27th exactly as the
-record says, with "Ken's birthday" in the list. **Nothing was written to
+record says, with "Example birthday" in the list. **Nothing was written to
 central.** The hiredis read on the panel is the `poll_status_key()` path that
 has carried the korg and klams keys since sprint 038. The overseer does the
 final live capture once korg's publisher is writing.
