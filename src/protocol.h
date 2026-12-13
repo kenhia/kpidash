@@ -62,6 +62,11 @@
  * clamped to LM_PERIOD_MIN_S..LM_PERIOD_MAX_S (src/lampmach.h). */
 #define KPIDASH_KEY_CMD_LAMP_PERIOD  "kpidash:cmd:lamps:period"
 
+/* WI #5381 (sprint 053): the one-tape machine's count, so it carries on after
+ * a restart. Written and read only by the dashboard; a decimal integer, no
+ * TTL. See CLIENT-PROTOCOL.md §9.8. */
+#define KPIDASH_KEY_LAMPS_TAPE_COUNT "kpidash:lamps:tape:count"
+
 /* WI #374: card eviction command — dashboard GETDELs this each poll and drops
  * the named cards from its in-memory registries. Value: JSON array of targets
  * [{"kind":"service","name":..,"host":..}, {"kind":"apttemps","name":<slug>}]. */

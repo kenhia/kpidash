@@ -7,6 +7,7 @@
 
 #include "altair.h"
 #include "pdp8.h"
+#include "tape.h"
 
 /* The mock-ups' mix(): per channel, rounded half up. */
 static uint32_t mix(uint32_t a, uint32_t b, double t) {
@@ -30,6 +31,227 @@ int lm_level(float frac) {
     if (lv < 0)
         return 0;
     return lv > LM_LEVELS - 1 ? LM_LEVELS - 1 : lv;
+}
+
+uint32_t lm_catchup_ms(uint32_t redraw_ms) { return redraw_ms * 6 / 5; }
+
+int lm_font_px(int font) {
+    static const int PX[LM_NFONTS] = {[LM_FONT_20] = 20, [LM_FONT_24] = 24, [LM_FONT_14] = 14,
+                                      [LM_FONT_16] = 16};
+    return font >= 0 && font < LM_NFONTS ? PX[font] : 24;
+}
+
+/* ---- Scenes (sprint 053) ---- */
+
+void lm_scene_clear(lm_scene_t *s) {
+    s->nprims = 0;
+    s->nclips = 0;
+    s->pool_used = 0;
+    s->overflow = false;
+}
+
+int lm_scene_clip(lm_scene_t *s, int x, int y, int w, int h) {
+    if (s->nclips >= LM_MAX_CLIPS) {
+        s->overflow = true;
+        return 0;
+    }
+    s->clips[s->nclips++] = (lm_rect_t){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+    return s->nclips;
+}
+
+static lm_prim_t *add_prim(lm_scene_t *s, int kind, int width, uint32_t rgb, bool glow) {
+    if (s->nprims >= LM_MAX_PRIMS) {
+        s->overflow = true;
+        return NULL;
+    }
+    lm_prim_t *p = &s->prims[s->nprims++];
+    memset(p, 0, sizeof(*p)); /* padding too: equal primitives compare equal */
+    p->kind = (uint8_t)kind;
+    p->width = (uint8_t)width;
+    p->rgb = rgb;
+    p->glow = glow;
+    return p;
+}
+
+lm_prim_t *lm_scene_line(lm_scene_t *s, int x0, int y0, int x1, int y1, int width, uint32_t rgb,
+                         bool glow) {
+    lm_prim_t *p = add_prim(s, LM_P_LINE, width, rgb, glow);
+    if (p) {
+        p->x0 = (int16_t)x0, p->y0 = (int16_t)y0;
+        p->x1 = (int16_t)x1, p->y1 = (int16_t)y1;
+    }
+    return p;
+}
+
+lm_prim_t *lm_scene_rect(lm_scene_t *s, int x0, int y0, int x1, int y1, int width, uint32_t rgb,
+                         bool glow) {
+    lm_prim_t *p = add_prim(s, LM_P_RECT, width, rgb, glow);
+    if (p) {
+        p->x0 = (int16_t)x0, p->y0 = (int16_t)y0;
+        p->x1 = (int16_t)x1, p->y1 = (int16_t)y1;
+    }
+    return p;
+}
+
+lm_prim_t *lm_scene_arc(lm_scene_t *s, int cx, int cy, int r, int a0, int a1, int width,
+                        uint32_t rgb, bool glow) {
+    lm_prim_t *p = add_prim(s, LM_P_ARC, width, rgb, glow);
+    if (p) {
+        p->x0 = (int16_t)cx, p->y0 = (int16_t)cy;
+        p->r = (int16_t)r, p->a0 = (int16_t)a0, p->a1 = (int16_t)a1;
+    }
+    return p;
+}
+
+lm_prim_t *lm_scene_tri(lm_scene_t *s, int x0, int y0, int x1, int y1, int x2, int y2,
+                        uint32_t rgb) {
+    lm_prim_t *p = add_prim(s, LM_P_TRI, 0, rgb, false);
+    if (p) {
+        p->x0 = (int16_t)x0, p->y0 = (int16_t)y0;
+        p->x1 = (int16_t)x1, p->y1 = (int16_t)y1;
+        p->x2 = (int16_t)x2, p->y2 = (int16_t)y2;
+    }
+    return p;
+}
+
+lm_prim_t *lm_scene_text(lm_scene_t *s, const char *text, int x, int base, int font, int align,
+                         int letter_space, uint32_t rgb) {
+    size_t n = strlen(text) + 1;
+    if ((size_t)s->pool_used + n > LM_TEXT_POOL) {
+        s->overflow = true;
+        return NULL;
+    }
+    lm_prim_t *p = add_prim(s, LM_P_TEXT, 0, rgb, false);
+    if (!p)
+        return NULL;
+    memcpy(s->pool + s->pool_used, text, n);
+    p->text = (uint16_t)s->pool_used;
+    s->pool_used += (int)n;
+    p->x0 = (int16_t)x, p->y0 = (int16_t)base;
+    p->font = (uint8_t)font;
+    p->align = (uint8_t)align;
+    p->letter_space = (int8_t)letter_space;
+    return p;
+}
+
+uint32_t lm_glow_rgb(uint32_t card, uint32_t rgb) { return mix(card, rgb, LM_GLOW_MIX / 100.0); }
+
+static lm_rect_t span(int x0, int y0, int x1, int y1) { /* inclusive corners, any order */
+    int lx = x0 < x1 ? x0 : x1, hx = x0 < x1 ? x1 : x0;
+    int ly = y0 < y1 ? y0 : y1, hy = y0 < y1 ? y1 : y0;
+    return (lm_rect_t){(int16_t)lx, (int16_t)ly, (int16_t)(hx - lx + 1), (int16_t)(hy - ly + 1)};
+}
+
+static lm_rect_t grow(lm_rect_t r, int by) {
+    return (lm_rect_t){(int16_t)(r.x - by), (int16_t)(r.y - by), (int16_t)(r.w + 2 * by),
+                       (int16_t)(r.h + 2 * by)};
+}
+
+static lm_rect_t meet(lm_rect_t a, lm_rect_t b) {
+    int x0 = a.x > b.x ? a.x : b.x, y0 = a.y > b.y ? a.y : b.y;
+    int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
+    int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
+    if (x1 <= x0 || y1 <= y0)
+        return (lm_rect_t){0, 0, 0, 0};
+    return (lm_rect_t){(int16_t)x0, (int16_t)y0, (int16_t)(x1 - x0), (int16_t)(y1 - y0)};
+}
+
+static lm_rect_t join(lm_rect_t a, lm_rect_t b) {
+    int x0 = a.x < b.x ? a.x : b.x, y0 = a.y < b.y ? a.y : b.y;
+    int x1 = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+    int y1 = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+    return (lm_rect_t){(int16_t)x0, (int16_t)y0, (int16_t)(x1 - x0), (int16_t)(y1 - y0)};
+}
+
+static int utf8_len(const char *t) {
+    int n = 0;
+    for (; *t; t++)
+        n += ((unsigned char)*t & 0xC0) != 0x80;
+    return n;
+}
+
+lm_rect_t lm_prim_bbox(const lm_scene_t *s, const lm_prim_t *p) {
+    int stroke = p->width + (p->glow ? LM_GLOW_EXTRA : 0);
+    int pad = stroke / 2 + 2;
+    lm_rect_t r;
+    switch (p->kind) {
+    case LM_P_LINE:
+    case LM_P_RECT:
+        r = grow(span(p->x0, p->y0, p->x1, p->y1), pad);
+        break;
+    case LM_P_ARC:
+        r = grow(span(p->x0 - p->r, p->y0 - p->r, p->x0 + p->r, p->y0 + p->r), pad);
+        break;
+    case LM_P_TRI: {
+        lm_rect_t a = span(p->x0, p->y0, p->x1, p->y1);
+        r = grow(join(a, span(p->x2, p->y2, p->x2, p->y2)), 2);
+        break;
+    }
+    default: { /* text, estimated generously */
+        int px = lm_font_px(p->font);
+        int w = utf8_len(lm_prim_text(s, p)) * (px * 3 / 4 + (p->letter_space > 0 ? p->letter_space : 0)) + px;
+        int x = p->align == LM_AL_LEFT ? p->x0 - 4 : p->align == LM_AL_RIGHT ? p->x0 - w : p->x0 - w / 2;
+        r = (lm_rect_t){(int16_t)x, (int16_t)(p->y0 - px * 6 / 5), (int16_t)(w + 4),
+                        (int16_t)(px * 6 / 5 + px / 2)};
+        break;
+    }
+    }
+    if (p->clip && p->clip <= s->nclips)
+        r = meet(r, s->clips[p->clip - 1]);
+    return r;
+}
+
+static bool prim_equal(const lm_scene_t *a, const lm_prim_t *p, const lm_scene_t *b,
+                       const lm_prim_t *q) {
+    if (p->kind == LM_P_TEXT && q->kind == LM_P_TEXT) {
+        lm_prim_t p2 = *p, q2 = *q;
+        p2.text = q2.text = 0;
+        return memcmp(&p2, &q2, sizeof(p2)) == 0 &&
+               strcmp(lm_prim_text(a, p), lm_prim_text(b, q)) == 0;
+    }
+    return memcmp(p, q, sizeof(*p)) == 0;
+}
+
+static int add_dirty(lm_rect_t *out, int n, int max, lm_rect_t r) {
+    if (r.w <= 0 || r.h <= 0 || max <= 0)
+        return n;
+    /* Merge into one it touches; otherwise append; full, merge into the last. */
+    for (int i = 0; i < n; i++) {
+        lm_rect_t g = grow(out[i], 1);
+        if (meet(g, r).w > 0) {
+            out[i] = join(out[i], r);
+            return n;
+        }
+    }
+    if (n < max) {
+        out[n] = r;
+        return n + 1;
+    }
+    out[max - 1] = join(out[max - 1], r);
+    return n;
+}
+
+int lm_scene_diff(const lm_scene_t *old, const lm_scene_t *cur, lm_rect_t *out, int max) {
+    int n = 0;
+    int no = old ? old->nprims : 0;
+    int len = no > cur->nprims ? no : cur->nprims;
+    for (int i = 0; i < len; i++) {
+        const lm_prim_t *p = i < no ? &old->prims[i] : NULL;
+        const lm_prim_t *q = i < cur->nprims ? &cur->prims[i] : NULL;
+        if (p && q) {
+            /* a changed clip rectangle changes everything clipped to it */
+            bool clip_same = p->clip == q->clip &&
+                             (!p->clip || memcmp(&old->clips[p->clip - 1], &cur->clips[q->clip - 1],
+                                                 sizeof(lm_rect_t)) == 0);
+            if (clip_same && prim_equal(old, p, cur, q))
+                continue;
+        }
+        if (p)
+            n = add_dirty(out, n, max, lm_prim_bbox(old, p));
+        if (q)
+            n = add_dirty(out, n, max, lm_prim_bbox(cur, q));
+    }
+    return n;
 }
 
 static void add_label(lm_layout_t *o, const char *t, int x, int base, int font, bool centre,
@@ -153,7 +375,74 @@ static const lm_machine_t PDP8 = {
     .layout = pdp8_layout_cb,
 };
 
-const lm_machine_t *const LM_MACHINES[LM_NMACHINES] = {[LM_ALTAIR] = &ALTAIR, [LM_PDP8] = &PDP8};
+/* ---- The one-tape machine (sprint 053) ---- */
+
+static tape_t g_tape;
+static tape_layout_t g_tape_lay;
+static uint64_t g_tape_persisted; /* what Redis holds, as far as the poll knows */
+static bool g_tape_loaded;        /* the poll has read the key at least once */
+static bool g_tape_dirty;         /* counted past g_tape_persisted */
+
+static void tape_reset_cb(void) {
+    /* On screen again: carry on from the persisted count (Ken: it counts only
+     * while it is on screen). */
+    tape_restore(&g_tape, g_tape_persisted);
+    g_tape_dirty = false;
+}
+
+static void tape_advance_cb(uint32_t ms, float *frac) {
+    (void)frac;
+    uint64_t before = g_tape.count;
+    tape_advance(&g_tape, ms);
+    if (g_tape.count != before)
+        g_tape_dirty = true;
+}
+
+static void tape_layout_cb(int free_w, lm_layout_t *o) {
+    memset(o, 0, sizeof(*o));
+    tape_layout(free_w, &g_tape_lay);
+    o->drawable = g_tape_lay.mode != TAPE_MODE_NONE;
+}
+
+static void tape_scene_cb(lm_scene_t *out) { tape_scene(&g_tape, &g_tape_lay, out); }
+
+static uint32_t tape_redraw_cb(void) { return TAPE_STEP_MS; }
+
+static bool tape_available_cb(void) { return g_tape_loaded; }
+
+void lm_tape_loaded(uint64_t count) {
+    if (g_tape_dirty)
+        return;
+    g_tape_persisted = count;
+    g_tape_loaded = true;
+}
+
+bool lm_tape_pending(uint64_t *count) {
+    if (!g_tape_dirty)
+        return false;
+    *count = g_tape.count;
+    return true;
+}
+
+void lm_tape_written(uint64_t count) {
+    g_tape_persisted = count;
+    if (count == g_tape.count)
+        g_tape_dirty = false;
+}
+
+static const lm_machine_t TAPE = {
+    .name = "One-tape machine",
+    .card_rgb = TAPE_BG_RGB,
+    .reset = tape_reset_cb,
+    .advance = tape_advance_cb,
+    .layout = tape_layout_cb,
+    .scene = tape_scene_cb,
+    .redraw_ms = tape_redraw_cb,
+    .available = tape_available_cb,
+};
+
+const lm_machine_t *const LM_MACHINES[LM_NMACHINES] = {
+    [LM_ALTAIR] = &ALTAIR, [LM_PDP8] = &PDP8, [LM_TAPE] = &TAPE};
 
 /* ---- Rotation ---- */
 

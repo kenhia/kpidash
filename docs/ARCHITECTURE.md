@@ -145,7 +145,10 @@ LVGL/DRM/KMS with no mouse or keyboard interaction.
    developer overlay widgets. Set via redis-cli
    with 300 s TTL. Auto-expire disables the overlay.
    `kpidash:cmd:lamps:period` (no TTL, sprint 045) sets how long each
-   lamp-panel machine stays on screen; see CLIENT-PROTOCOL.md §9.7.
+   lamp-panel machine stays on screen; see CLIENT-PROTOCOL.md §9.7. The
+   dashboard also keeps the one-tape machine's count in
+   `kpidash:lamps:tape:count` (sprint 053, §9.8), the one key it both writes
+   and reads.
 9. **Screenshot**: `kpidash:screenshot` (consumed via GETDEL) triggers an
    in-process `lv_snapshot_take` → BMP at `/tmp/kpidash-shot.bmp`. Use the
    `krpidss` CLI to fetch a PNG remotely (sprint 011).
@@ -245,7 +248,8 @@ kpidash/
 │   ├── svclayout.{h,c}         # Service card: width per span, line fitting, redraw fingerprint (pure, 048)
 │   ├── altair.{h,c}            # Altair lamp panel: 8080 subset, lamp on-times, layout, palette (pure, 044)
 │   ├── pdp8.{h,c}              # PDP-8/I lamp panel: emulator, lamp sampling, layout, colours (pure, 045)
-│   ├── lampmach.{h,c}          # The lamp panel's machine interface, both adapters, rotation (pure, 045)
+│   ├── lampmach.{h,c}          # The lamp panel's machine interface, adapters, scenes, rotation (pure, 045, 053)
+│   ├── tape.{h,c}              # One-tape machine: transition table, count, layout, scene (pure, 053)
 │   ├── redis.{h,c}             # hiredis poll cycle + JSON parsing (cJSON)
 │   ├── status.{h,c}            # In-memory status message FIFO queue
 │   ├── ui.{h,c}                # Screen layout + redis error overlay
@@ -263,7 +267,7 @@ kpidash/
 │       ├── agents_card.{h,c}   # Agents, last 3 hours + 24 h strip, row 2 columns 0-3 less one host column (041/042/047)
 │       ├── service_card.{h,c}  # Service status card + host staleness card
 │       ├── apt_temps_card.{h,c}# Apt-temps widget, three zones, row 2 beside Agents (047; footer cards until then)
-│       ├── lamp_panel.{h,c}    # Lamp panel after the footer's status cards, one machine at a time (044, 045)
+│       ├── lamp_panel.{h,c}    # Lamp panel after the footer's status cards, one machine at a time (044, 045, 053)
 │       ├── status_bar.{h,c}    # Bottom status bar (warning/error)
 │       ├── dev_grid.{h,c}      # Pixel grid overlay (dev command)
 │       └── dev_textsize.{h,c}  # Font size reference panel (dev command)
@@ -288,6 +292,7 @@ kpidash/
 │   ├── test_altair.c           # Altair panel model: T-states, Kill the Bit, lamp on-times, layout (044)
 │   ├── test_pdp8.c             # PDP-8 model: instructions, programs vs the mock-up, lamp time, layout (045)
 │   ├── test_lampmach.c         # Machine interface (the Altair unchanged), palettes, rotation (045)
+│   ├── test_tape.c             # One-tape machine, layout at every width, scene diff, count persistence (053)
 │   ├── test_widget_leak.c      # Widget leak regression (needs LVGL)
 │   ├── render_host_columns.c   # Offline render of the host columns to BMP (tool)
 │   ├── render_nas_card.c       # Offline render of the NAS card, four states (tool)
@@ -298,7 +303,7 @@ kpidash/
 │   ├── render_agents.c         # Offline render of the Agents card, 11 states + live (tool)
 │   ├── render_apt_temps.c      # Offline render of the apt-temps widget, 6 states (tool + fit test)
 │   ├── render_service_card.c   # Offline render of service cards with title/lines/span, 5 states (tool + fit test, 048)
-│   └── render_lamp_panel.c     # Offline render of the lamp panel (either machine) after N status cards (tool + test)
+│   └── render_lamp_panel.c     # Offline render of the lamp panel (any machine) after N status cards (tool + test)
 ├── clients/
 │   └── kpidash-client/         # Python 3.13+ daemon + CLI (psutil, nvidia-ml-py)
 ├── scripts/
@@ -562,6 +567,46 @@ The mock-up `sprints/planning/pdp8-mockups.html` is the PDP-8's specification.
   900, clamped to 10 .. 86400; CLIENT-PROTOCOL.md §9.7). A switch is a plain
   cut, and the incoming machine starts from reset. A machine that does not
   fit the width is skipped; if none fits, the card hides.
+
+Sprint 053 (WI #5381) added a third machine, the first that is not lamps.
+The mock-up `sprints/planning/tape-mockups.html` is its specification.
+
+- **One-tape machine** (`src/tape.c`, pure): the-signal's binary counter,
+  transition for transition. Two states (q0 RETURN, q1 CARRY), the count in
+  binary with its low bit at cell 0. One transition a second, about four per
+  increment. It counts only while on screen (Ken, 2026-12-12). Coming on
+  screen, it writes binary(count) on a fresh tape and starts on cell 0 in q0.
+  Layout: tape and state diagram from 730 px, the tape alone from 320 px,
+  otherwise not drawable. The look is the-signal's, not the dashboard's.
+- **Self-drawing machines** (`lampmach.h`): a machine with no lamps sets
+  `scene`, plus the optional `redraw_ms` and `available`. `scene` describes
+  the whole picture as a display list (`lm_scene_t`) of lines, outlined
+  rectangles, arcs, filled triangles and text. A primitive may carry a clip
+  rectangle and may glow. It is pure, so the layout is tested at every width.
+  - The widget draws it in **one object**, from `LV_EVENT_DRAW_MAIN`.
+  - **Repaint only what changed**: each redraw builds the scene again, and
+    `lm_scene_diff` compares it, primitive by primitive, with the last one.
+    Only the boxes that differ are invalidated (merged into at most 8). The
+    draw callback skips every primitive outside the area being drawn. A tape
+    step repaints the tape strip, the diagram and the count. It never
+    repaints the frame or the title.
+  - **The machine chooses its redraw period**: `redraw_ms` is read on every
+    tick, and the panel's timer follows it. The tape machine asks for
+    1000 ms; the lamp machines keep 500. The catch-up cap scales with it
+    (`lm_catchup_ms`, 6/5 of the period).
+  - **Not drawable**: `available` returning false makes the rotation skip
+    the machine, the same as not fitting. The tape machine is unavailable
+    until the poll has read its count.
+  - **Glow**: the shared pass draws the stroke 6 px wider first, at 28 % of
+    its colour over the card. Everything is opaque.
+  - the-signal's panel (WI #5405) is meant to be the next machine built
+    this way.
+- **The count** (`kpidash:lamps:tape:count`, CLIENT-PROTOCOL.md §9.8) is
+  synced by `sync_tape_count` in `main.c`, after `redis_poll`. Each 1 s poll
+  issues one command, on the poll's 50 ms timeout. While the machine has
+  counted past what Redis holds, the poll SETs the count. Otherwise it GETs
+  the key back. A read is ignored while a write is pending, so a stale value
+  cannot roll the count back.
 
 ## Host Columns (sprints 029, 030)
 

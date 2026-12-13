@@ -2,6 +2,7 @@
 #define REDIS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "registry.h"
 
@@ -98,6 +99,23 @@ bool redis_parse_cmd_textsize_json(const char *json, dev_cmd_state_t *state);
  * LM_PERIOD_MIN_S..LM_PERIOD_MAX_S, so a typo cannot make it strobe.
  */
 int redis_parse_lamp_period(const char *s);
+
+/**
+ * A count kept in Redis as a decimal string (WI #5381: the one-tape machine's,
+ * kpidash:lamps:tape:count). Parse: a decimal integer that fits a uint64_t,
+ * surrounding blanks allowed; false for anything else.
+ */
+bool redis_parse_count(const char *s, uint64_t *out);
+
+/**
+ * GET `key` as a count. Returns 1 with the count, 0 when the key is absent or
+ * not a count (*out = 0), -1 when Redis did not answer (no connection, an
+ * error, the poll's timeout). One command, on the poll's 50 ms timeout.
+ */
+int redis_get_count(const char *key, uint64_t *out);
+
+/** SET `key` to `n`. True when Redis acknowledged it. */
+bool redis_set_count(const char *key, uint64_t n);
 
 /**
  * Return a pointer to the current dev command state (updated each poll cycle).

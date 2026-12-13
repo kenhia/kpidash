@@ -8,8 +8,9 @@
 /**
  * The footer's lamp panel: decoration from the end of the last status card
  * to the right edge, at the status cards' 240 px height. It shows one
- * machine's front panel at a time — the Altair 8800 (WI #4777, sprint 044)
- * or the PDP-8/I (WI #4783, sprint 045) — and rotates between them. The
+ * machine at a time — the Altair 8800 (WI #4777, sprint 044), the PDP-8/I
+ * (WI #4783, sprint 045) or the one-tape machine (WI #5381, sprint 053) —
+ * and rotates between them. The
  * mock-ups Ken approved are sprints/planning/altair-mockups.html and
  * pdp8-mockups.html; the machines (emulators, layouts, colours) and the
  * rotation are src/lampmach.c, and this file only draws.
@@ -20,8 +21,16 @@
  * the Pi a translucent fill reads back every pixel it covers). A redraw sets
  * the fill only on lamps whose level changed, so LVGL repaints just those.
  *
- * An LVGL timer every LM_REDRAW_MS asks the rotation which machine is on
- * screen, runs that one for the time that passed and repaints. A switch is a
+ * A self-drawing machine (sprint 053, the one-tape machine) has no lamps: it
+ * is one object the size of the card, drawn in its LV_EVENT_DRAW_MAIN from
+ * the machine's scene (lampmach.h). Each redraw asks for the scene again,
+ * compares it with the last one (lm_scene_diff) and invalidates only the
+ * rectangles that changed; the draw callback skips every primitive outside
+ * the area being drawn. Strokes marked glow get the shared glow pass first.
+ *
+ * An LVGL timer, every LM_REDRAW_MS or at the period the machine on screen
+ * asks for, asks the rotation which machine is on screen, runs that one for
+ * the time that passed and repaints. A switch is a
  * plain cut: clear the card, start the next machine from reset, draw it.
  * Only the machine on screen runs, and nothing runs while the panel is
  * hidden.
@@ -46,8 +55,11 @@ void lamp_panel_set_period(lv_obj_t *panel, int period_s);
  * calls this; the render harness calls it directly, for a deterministic run. */
 void lamp_panel_advance(lv_obj_t *panel, uint32_t ms);
 
-/* Put machine `machine` (LM_ALTAIR, LM_PDP8) on screen now, from reset, if it
- * fits. For the render harness; the rotation does this itself. */
+/* Put machine `machine` (LM_ALTAIR, LM_PDP8, LM_TAPE) on screen now, from
+ * reset, if it fits. For the render harness; the rotation does this itself. */
 void lamp_panel_show(lv_obj_t *panel, int machine);
+
+/* The redraw period in force, ms: the machine on screen's. */
+uint32_t lamp_panel_period_ms(void);
 
 #endif /* WIDGETS_LAMP_PANEL_H */

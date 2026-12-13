@@ -1225,8 +1225,9 @@ rare and is **noted, not guarded**.
 |-----|------|-----------|---------|-----|
 | `kpidash:cmd:lamps:period` | STRING (decimal integer, seconds) | manual (redis-cli) | dashboard | none |
 
-The footer's lamp panel shows one machine at a time (the Altair 8800, then
-the PDP-8/I) and switches to the next after this many seconds. Unlike the
+The footer's lamp panel shows one machine at a time (the Altair 8800, the
+PDP-8/I, then the one-tape machine) and switches to the next after this many
+seconds. Unlike the
 other keys in this section it is a knob, not a one-off: set it and leave it,
 with no TTL. The dashboard only reads it, on every 1 s poll.
 
@@ -1241,7 +1242,11 @@ with no TTL. The dashboard only reads it, on every 1 s poll.
   from when it came on.
 - A machine that does not fit the width the status cards leave is skipped, and
   the one that fits stays on without restarting. Each machine starts from reset
-  when it comes on screen, and only the one on screen runs.
+  when it comes on screen, and only the one on screen runs. For the one-tape
+  machine, "reset" means reloading its count (§9.8), not zero. It is also
+  skipped until the dashboard has read that count once.
+- The tick is every 500 ms for the lamp machines and every 1000 ms for the
+  one-tape machine, so a change applies within one of those.
 
 ```bash
 # Fast switch: a minute each (rpi53's Redis needs auth)
@@ -1249,6 +1254,36 @@ redis-cli SET kpidash:cmd:lamps:period 60
 
 # Back to the default, 15 minutes each
 redis-cli DEL kpidash:cmd:lamps:period
+```
+
+### 9.8 One-Tape Machine Count (Sprint 053, WI #5381)
+
+| Key | Type | Written by | Read by | TTL |
+|-----|------|-----------|---------|-----|
+| `kpidash:lamps:tape:count` | STRING (decimal integer) | dashboard | dashboard | none |
+
+The lamp panel's third machine is a one-tape Turing machine that counts in
+binary. It stores its count here so a restart carries on from the same
+count. It counts only while it is on screen: about one increment every four
+seconds of showing.
+
+- **The dashboard owns the key.** On each 1 s poll it issues one command,
+  on the poll's 50 ms timeout. While the machine has counted past what the
+  key holds, it SETs the count. Otherwise it GETs the key.
+- **Absent, or not a decimal integer that fits 64 bits** (`-1`, `1,000`,
+  `1.5`): read as 0, and the machine starts a fresh tape. It does not hide
+  for good over a bad value.
+- **Until the first read succeeds**, the machine is not shown. A dashboard
+  that cannot reach Redis does not start counting from 0 over a count it
+  cannot see.
+- **To set it by hand**, set it while the machine is off screen. It takes
+  the value the next time it comes on. While the machine is on screen, its
+  next increment overwrites a hand edit.
+
+```bash
+redis-cli GET kpidash:lamps:tape:count
+# Start the tape again from zero (while another machine is on screen)
+redis-cli SET kpidash:lamps:tape:count 0
 ```
 
 ---
