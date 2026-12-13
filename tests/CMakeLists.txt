@@ -412,7 +412,10 @@ if(TARGET lvgl)
         ${CMAKE_SOURCE_DIR}/src/lampmach.c
         ${CMAKE_SOURCE_DIR}/src/altair.c
         ${CMAKE_SOURCE_DIR}/src/pdp8.c
+        ${CMAKE_SOURCE_DIR}/src/tape.c
         ${CMAKE_SOURCE_DIR}/src/bmp_write.c
+        ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_14.c
+        ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_16.c
         ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_20.c
         ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_24.c
     )
@@ -430,6 +433,11 @@ if(TARGET lvgl)
     foreach(ncards 8 12 13 14 15 16)
         add_test(NAME render_lamp_panel_pdp8_${ncards}
             COMMAND render_lamp_panel ${CMAKE_CURRENT_BINARY_DIR}/render_lamp_panel_pdp8_${ncards}.bmp ${ncards} 10 pdp8)
+    endforeach()
+    # Sprint 053: the one-tape machine, against sprints/planning/tape-mockups.html.
+    foreach(ncards 6 12 13 14 15 16)
+        add_test(NAME render_lamp_panel_tape_${ncards}
+            COMMAND render_lamp_panel ${CMAKE_CURRENT_BINARY_DIR}/render_lamp_panel_tape_${ncards}.bmp ${ncards} 4 tape)
     endforeach()
 endif()
 
@@ -590,8 +598,24 @@ add_executable(test_lampmach
     ${CMAKE_SOURCE_DIR}/src/lampmach.c
     ${CMAKE_SOURCE_DIR}/src/altair.c
     ${CMAKE_SOURCE_DIR}/src/pdp8.c
+    ${CMAKE_SOURCE_DIR}/src/tape.c
 )
 target_include_directories(test_lampmach PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pdp8)
 target_link_libraries(test_lampmach m)
 target_compile_options(test_lampmach PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME test_lampmach COMMAND test_lampmach)
+
+# WI #5381 (sprint 053): the one-tape machine -- the transition table, the
+# count, restoring from a count, the layout at every width and its scene --
+# and the scene helpers and diff a self-drawing machine is drawn through.
+add_executable(test_tape
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_tape.c
+    ${CMAKE_SOURCE_DIR}/src/tape.c
+    ${CMAKE_SOURCE_DIR}/src/lampmach.c
+    ${CMAKE_SOURCE_DIR}/src/altair.c
+    ${CMAKE_SOURCE_DIR}/src/pdp8.c
+)
+target_include_directories(test_tape PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_tape m)
+target_compile_options(test_tape PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME test_tape COMMAND test_tape)

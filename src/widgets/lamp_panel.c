@@ -1,6 +1,7 @@
 /* lamp_panel.c — the footer's lamp panel: the Altair 8800 (WI #4777, sprint
- * 044) and the PDP-8/I (WI #4783, sprint 045), one at a time. See the
- * header; the machines and the rotation are src/lampmach.c. */
+ * 044), the PDP-8/I (WI #4783, sprint 045) and the one-tape machine (WI
+ * #5381, sprint 053), one at a time. See the header; the machines and the
+ * rotation are src/lampmach.c. */
 #include "widgets/lamp_panel.h"
 
 #include <string.h>
@@ -11,7 +12,12 @@
 /* The mock-ups' weights as the repo's fonts (lampmach.c maps each machine's
  * labels onto these two). */
 static const lv_font_t *font_of(int f) {
-    return f == LM_FONT_24 ? &lv_font_montserrat_bold_24 : &lv_font_montserrat_bold_20;
+    switch (f) {
+    case LM_FONT_24: return &lv_font_montserrat_bold_24;
+    case LM_FONT_14: return &lv_font_montserrat_bold_14;
+    case LM_FONT_16: return &lv_font_montserrat_bold_16;
+    default: return &lv_font_montserrat_bold_20;
+    }
 }
 
 /* One panel on the screen, so its state is file-static. */
@@ -24,6 +30,14 @@ static lm_rotation_t g_rot;
 static int g_period_s = LM_PERIOD_DEFAULT_S;
 static int32_t g_w = -1;
 static uint32_t g_last_tick;
+static lv_timer_t *g_timer;
+static uint32_t g_period_ms = LM_REDRAW_MS;    /* the machine on screen's redraw period */
+
+/* A self-drawing machine's picture: the one on screen and the one before, so
+ * a redraw repaints only what differs. Two, swapped, rather than copied. */
+static lm_scene_t g_scenes[2];
+static lm_scene_t *g_scene = &g_scenes[0], *g_prev = &g_scenes[1];
+static lv_obj_t *g_canvas; /* the one callback-drawn object */
 
 static void no_scroll(lv_obj_t *o) {
     lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -44,9 +58,157 @@ static void label(lv_obj_t *parent, const lm_label_t *b) {
     lv_obj_set_pos(l, x, b->base - (font->line_height - font->base_line));
 }
 
+/* ---- A self-drawing machine's scene ---- */
+
+static lv_color_t hex(uint32_t rgb) { return lv_color_hex(rgb); }
+
+static bool meet(lv_area_t *out, const lv_area_t *a, const lv_area_t *b) {
+    out->x1 = LV_MAX(a->x1, b->x1), out->y1 = LV_MAX(a->y1, b->y1);
+    out->x2 = LV_MIN(a->x2, b->x2), out->y2 = LV_MIN(a->y2, b->y2);
+    return out->x1 <= out->x2 && out->y1 <= out->y2;
+}
+
+/* One primitive, offset to the object's absolute position. `glow` draws the
+ * shared glow pass instead: the same stroke LM_GLOW_EXTRA wider, its colour
+ * LM_GLOW_MIX percent over the card, all opaque. */
+static void draw_prim(lv_layer_t *layer, const lm_scene_t *s, const lm_prim_t *p, int ox, int oy,
+                      uint32_t card, bool glow) {
+    int w = p->width + (glow ? LM_GLOW_EXTRA : 0);
+    lv_color_t col = hex(glow ? lm_glow_rgb(card, p->rgb) : p->rgb);
+    switch (p->kind) {
+    case LM_P_LINE: {
+        lv_draw_line_dsc_t d;
+        lv_draw_line_dsc_init(&d);
+        d.p1.x = ox + p->x0, d.p1.y = oy + p->y0;
+        d.p2.x = ox + p->x1, d.p2.y = oy + p->y1;
+        d.width = w;
+        d.color = col;
+        d.opa = LV_OPA_COVER;
+        d.round_start = d.round_end = glow;
+        lv_draw_line(layer, &d);
+        break;
+    }
+    case LM_P_RECT: {
+        /* LVGL draws a border inward from the area; the scene gives the
+         * outline's centre line. */
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.bg_opa = LV_OPA_TRANSP;
+        d.border_width = w;
+        d.border_color = col;
+        d.border_opa = LV_OPA_COVER;
+        d.radius = glow ? w / 2 : 0;
+        int out = w / 2;
+        lv_area_t a = {ox + p->x0 - out, oy + p->y0 - out, ox + p->x1 + (w - out) - 1,
+                       oy + p->y1 + (w - out) - 1};
+        lv_draw_rect(layer, &d, &a);
+        break;
+    }
+    case LM_P_ARC: {
+        lv_draw_arc_dsc_t d;
+        lv_draw_arc_dsc_init(&d);
+        d.center.x = ox + p->x0, d.center.y = oy + p->y0;
+        d.radius = (uint16_t)(p->r + (w + 1) / 2); /* the outer edge */
+        d.width = w;
+        d.start_angle = p->a0;
+        d.end_angle = p->a1;
+        d.color = col;
+        d.opa = LV_OPA_COVER;
+        d.rounded = glow;
+        lv_draw_arc(layer, &d);
+        break;
+    }
+    case LM_P_TRI: {
+        lv_draw_triangle_dsc_t d;
+        lv_draw_triangle_dsc_init(&d);
+        d.p[0].x = ox + p->x0, d.p[0].y = oy + p->y0;
+        d.p[1].x = ox + p->x1, d.p[1].y = oy + p->y1;
+        d.p[2].x = ox + p->x2, d.p[2].y = oy + p->y2;
+        d.bg_color = col;
+        d.bg_opa = LV_OPA_COVER;
+        lv_draw_triangle(layer, &d);
+        break;
+    }
+    case LM_P_TEXT: {
+        const lv_font_t *font = font_of(p->font);
+        lv_draw_label_dsc_t d;
+        lv_draw_label_dsc_init(&d);
+        d.text = lm_prim_text(s, p);
+        d.font = font;
+        d.color = col;
+        d.opa = LV_OPA_COVER;
+        d.letter_space = p->letter_space;
+        int32_t top = oy + p->y0 - (font->line_height - font->base_line);
+        int32_t x = ox + p->x0, span = 2000;
+        lv_area_t a = {x, top, x + span, top + font->line_height - 1};
+        d.align = LV_TEXT_ALIGN_LEFT;
+        if (p->align == LM_AL_CENTRE) {
+            a.x1 = x - span / 2, a.x2 = x + span / 2;
+            d.align = LV_TEXT_ALIGN_CENTER;
+        } else if (p->align == LM_AL_RIGHT) {
+            a.x1 = x - span, a.x2 = x;
+            d.align = LV_TEXT_ALIGN_RIGHT;
+        }
+        lv_draw_label(layer, &d, &a);
+        break;
+    }
+    default: break;
+    }
+}
+
+static void scene_draw_cb(lv_event_t *e) {
+    if (g_rot.cur < 0)
+        return;
+    lv_obj_t *obj = lv_event_get_target(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t c;
+    lv_obj_get_coords(obj, &c);
+    const lm_scene_t *s = g_scene;
+    uint32_t card = LM_MACHINES[g_rot.cur]->card_rgb;
+    const lv_area_t clip0 = layer->_clip_area;
+    for (int i = 0; i < s->nprims; i++) {
+        const lm_prim_t *p = &s->prims[i];
+        /* Skip what the invalidated area does not touch: a step repaints a
+         * strip, not the card. */
+        lm_rect_t b = lm_prim_bbox(s, p);
+        lv_area_t ba = {c.x1 + b.x, c.y1 + b.y, c.x1 + b.x + b.w - 1, c.y1 + b.y + b.h - 1};
+        lv_area_t clip;
+        if (b.w <= 0 || b.h <= 0 || !meet(&clip, &ba, &clip0))
+            continue;
+        layer->_clip_area = clip; /* the primitive's own clip, too, via its box */
+        if (p->glow)
+            draw_prim(layer, s, p, c.x1, c.y1, card, true);
+        draw_prim(layer, s, p, c.x1, c.y1, card, false);
+    }
+    layer->_clip_area = clip0;
+}
+
+/* Ask the machine for its picture and repaint what changed. */
+static void paint_scene(const lm_machine_t *M) {
+    lm_scene_t *t = g_prev;
+    g_prev = g_scene;
+    g_scene = t;
+    M->scene(g_scene);
+    lm_rect_t dirty[LM_MAX_DIRTY];
+    int n = lm_scene_diff(g_prev, g_scene, dirty, LM_MAX_DIRTY);
+    lv_area_t c;
+    lv_obj_get_coords(g_canvas, &c);
+    for (int i = 0; i < n; i++) {
+        lv_area_t a = {c.x1 + dirty[i].x, c.y1 + dirty[i].y, c.x1 + dirty[i].x + dirty[i].w - 1,
+                       c.y1 + dirty[i].y + dirty[i].h - 1};
+        lv_obj_invalidate_area(g_canvas, &a);
+    }
+}
+
 static void paint(void) {
     if (g_rot.cur < 0)
         return;
+    const lm_machine_t *M = LM_MACHINES[g_rot.cur];
+    if (M->scene) {
+        if (g_canvas)
+            paint_scene(M);
+        return;
+    }
     const lm_layout_t *L = &g_lay[g_rot.cur];
     for (int i = 0; i < L->nlamps; i++) {
         int lv = lm_level(g_frac[L->lamps[i].id]);
@@ -60,6 +222,7 @@ static void paint(void) {
 /* Clear the card and draw the machine on screen: a plain cut. */
 static void build(lv_obj_t *panel) {
     lv_obj_clean(panel);
+    g_canvas = NULL;
     memset(g_lamp, 0, sizeof(g_lamp));
     memset(g_shown, -1, sizeof(g_shown));
     if (g_rot.cur < 0) {
@@ -70,6 +233,19 @@ static void build(lv_obj_t *panel) {
     const lm_layout_t *L = &g_lay[g_rot.cur];
     lv_obj_set_width(panel, g_w);
     lv_obj_set_style_bg_color(panel, lv_color_hex(M->card_rgb), 0);
+    if (M->scene) {
+        /* One object the size of the card, drawn from the scene. */
+        g_canvas = lv_obj_create(panel);
+        lv_obj_remove_style_all(g_canvas);
+        no_scroll(g_canvas);
+        lv_obj_set_pos(g_canvas, 0, 0);
+        lv_obj_set_size(g_canvas, g_w, LAMP_PANEL_H);
+        lv_obj_add_event_cb(g_canvas, scene_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
+        lm_scene_clear(g_scene);
+        paint_scene(M); /* the new object is invalid already; this fills g_scene */
+        lv_obj_clear_flag(panel, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
     for (int i = 0; i < L->nlamps; i++) {
         const lm_lamp_t *l = &L->lamps[i];
         lv_obj_t *o = lv_obj_create(panel);
@@ -95,7 +271,8 @@ static void build(lv_obj_t *panel) {
 static void rotate(lv_obj_t *panel, bool relaid) {
     bool drawable[LM_NMACHINES];
     for (int i = 0; i < LM_NMACHINES; i++)
-        drawable[i] = g_lay[i].drawable;
+        drawable[i] = g_lay[i].drawable &&
+                      (!LM_MACHINES[i]->available || LM_MACHINES[i]->available());
     bool changed = lm_rotation_tick(&g_rot, lv_tick_get(), g_period_s, drawable);
     if (changed && g_rot.cur >= 0) {
         LM_MACHINES[g_rot.cur]->reset();
@@ -112,14 +289,31 @@ void lamp_panel_advance(lv_obj_t *panel, uint32_t ms) {
     paint();
 }
 
+/* The machine on screen chooses how often it is redrawn (the lamp machines
+ * LM_REDRAW_MS; a self-drawing one its own, read every tick). */
+static void set_period(void) {
+    uint32_t ms = LM_REDRAW_MS;
+    if (g_rot.cur >= 0 && LM_MACHINES[g_rot.cur]->redraw_ms)
+        ms = LM_MACHINES[g_rot.cur]->redraw_ms();
+    if (ms < 50)
+        ms = 50;
+    if (ms != g_period_ms) {
+        g_period_ms = ms;
+        if (g_timer)
+            lv_timer_set_period(g_timer, ms);
+    }
+}
+
 static void tick_cb(lv_timer_t *t) {
     lv_obj_t *panel = (lv_obj_t *)lv_timer_get_user_data(t);
     uint32_t el = lv_tick_elaps(g_last_tick);
     g_last_tick = lv_tick_get();
     rotate(panel, false);
-    /* A stalled loop does not owe the emulator a burst (the mock-ups cap the
-     * catch-up at 0.6 s too). */
-    lamp_panel_advance(panel, el > LM_CATCHUP_MS ? LM_CATCHUP_MS : el);
+    set_period();
+    /* A stalled loop does not owe the machine a burst (the mock-ups cap the
+     * catch-up at 0.6 s of a 0.5 s redraw; lm_catchup_ms keeps that ratio). */
+    uint32_t cap = lm_catchup_ms(g_period_ms);
+    lamp_panel_advance(panel, el > cap ? cap : el);
 }
 
 lv_obj_t *lamp_panel_create(lv_obj_t *parent) {
@@ -148,7 +342,8 @@ lv_obj_t *lamp_panel_create(lv_obj_t *parent) {
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
 
     g_last_tick = lv_tick_get();
-    lv_timer_create(tick_cb, LM_REDRAW_MS, p);
+    g_period_ms = LM_REDRAW_MS;
+    g_timer = lv_timer_create(tick_cb, LM_REDRAW_MS, p);
     return p;
 }
 
@@ -181,4 +376,7 @@ void lamp_panel_show(lv_obj_t *panel, int machine) {
     LM_MACHINES[machine]->reset();
     memset(g_frac, 0, sizeof(g_frac));
     build(panel);
+    set_period();
 }
+
+uint32_t lamp_panel_period_ms(void) { return g_period_ms; }

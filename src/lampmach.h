@@ -20,6 +20,16 @@
  * nothing about either machine; everything machine-shaped is here or behind
  * these pointers.
  *
+ * Sprint 053 (WI #5381) added the first machine that is not lamps, the
+ * one-tape machine (src/tape.h), and with it the self-drawing machine: one
+ * that has no lamps and instead describes its whole picture as a scene, a
+ * display list of lines, rectangles, arcs, triangles and text (lm_scene_t).
+ * The widget draws the scene in one callback-drawn object, and compares it
+ * with the previous one so only what changed is repainted (lm_scene_diff).
+ * Such a machine also chooses its own redraw period, and may say it is not
+ * available right now, which the rotation treats like not fitting. The
+ * same interface is meant for the-signal's panel (WI #5405).
+ *
  * The rotation shows one machine at a time, each for a period Ken sets
  * through Redis (KPIDASH_KEY_CMD_LAMP_PERIOD, parsed in redis.c).
  *
@@ -34,11 +44,20 @@
 #define LM_MAX_COLOURS 4
 #define LM_MAX_LAMPS 89     /* the PDP-8 */
 #define LM_MAX_LABELS 40    /* the Altair per lamp: 36 and its name */
-#define LM_REDRAW_MS 500    /* both machines redraw twice a second */
+#define LM_REDRAW_MS 500    /* the lamp machines redraw twice a second */
 #define LM_CATCHUP_MS 600   /* a stalled loop owes the emulator at most this */
 
-/* Label fonts; the widget maps them to the repo's generated fonts. */
-enum { LM_FONT_20, LM_FONT_24 };
+/* A stalled loop owes a machine at most 6/5 of its redraw period: the lamp
+ * machines' LM_CATCHUP_MS at their LM_REDRAW_MS, and the same proportion for
+ * a machine that chooses its own period. */
+uint32_t lm_catchup_ms(uint32_t redraw_ms);
+
+/* Label fonts; the widget maps them to the repo's generated fonts (Montserrat
+ * Bold at the size in the name). 14 and 16 came with sprint 053. */
+enum { LM_FONT_20, LM_FONT_24, LM_FONT_14, LM_FONT_16, LM_NFONTS };
+
+/* Each font's pixel size. */
+int lm_font_px(int font);
 
 typedef struct {
     int16_t x, y, w, h;  /* in the card's frame */
@@ -63,9 +82,90 @@ typedef struct {
     lm_label_t labels[LM_MAX_LABELS];
 } lm_layout_t;
 
+/* ---- Scenes: what a self-drawing machine draws (sprint 053) ---- */
+
+enum { LM_P_LINE, LM_P_RECT, LM_P_ARC, LM_P_TRI, LM_P_TEXT };
+enum { LM_AL_LEFT, LM_AL_CENTRE, LM_AL_RIGHT };
+
+#define LM_MAX_PRIMS 384
+#define LM_TEXT_POOL 4096
+#define LM_MAX_CLIPS 4
+#define LM_MAX_DIRTY 8
+#define LM_GLOW_EXTRA 6 /* the glow pass is this much wider than the stroke */
+#define LM_GLOW_MIX 28  /* and this percent of the stroke's colour over the card */
+
+typedef struct {
+    int16_t x, y, w, h;
+} lm_rect_t;
+
+/* One primitive, in the card's frame. Every colour is opaque: translucency is
+ * pre-mixed against the card (see the CLAUDE.md note on fills). Built only
+ * through the lm_scene_* helpers, which zero it first, so two equal
+ * primitives compare equal byte for byte. */
+typedef struct {
+    uint8_t kind;        /* LM_P_* */
+    uint8_t width;       /* stroke, px (lines, rectangle outlines, arcs) */
+    uint8_t font;        /* LM_FONT_* (text) */
+    uint8_t align;       /* LM_AL_* (text): x0 is the left edge, centre or right edge */
+    uint8_t glow;        /* draw the glow pass under it first (strokes only) */
+    uint8_t clip;        /* 0: none; n: clipped to the scene's clips[n - 1] */
+    int8_t letter_space; /* text */
+    uint32_t rgb;
+    /* LINE: x0,y0 to x1,y1. RECT: the outline's centre line, corners x0,y0 and
+     * x1,y1. ARC: centre x0,y0, centre-line radius r, clockwise from a0 to a1
+     * degrees (0 is three o'clock). TRI (filled): x0,y0 x1,y1 x2,y2. TEXT:
+     * anchor x0, baseline y0. */
+    int16_t x0, y0, x1, y1, x2, y2;
+    int16_t r, a0, a1;
+    uint16_t text;       /* TEXT: offset into the scene's pool */
+} lm_prim_t;
+
+typedef struct {
+    int nprims;
+    lm_prim_t prims[LM_MAX_PRIMS];
+    int nclips;
+    lm_rect_t clips[LM_MAX_CLIPS];
+    int pool_used;
+    char pool[LM_TEXT_POOL];
+    bool overflow;       /* something did not fit and was dropped */
+} lm_scene_t;
+
+void lm_scene_clear(lm_scene_t *s);
+/* A clip rectangle for the primitives that follow; returns its `clip` value
+ * (0 when there is no room, which means unclipped). */
+int lm_scene_clip(lm_scene_t *s, int x, int y, int w, int h);
+/* Each returns the primitive, or NULL when the scene is full. */
+lm_prim_t *lm_scene_line(lm_scene_t *s, int x0, int y0, int x1, int y1, int width, uint32_t rgb,
+                         bool glow);
+lm_prim_t *lm_scene_rect(lm_scene_t *s, int x0, int y0, int x1, int y1, int width, uint32_t rgb,
+                         bool glow);
+lm_prim_t *lm_scene_arc(lm_scene_t *s, int cx, int cy, int r, int a0, int a1, int width,
+                        uint32_t rgb, bool glow);
+lm_prim_t *lm_scene_tri(lm_scene_t *s, int x0, int y0, int x1, int y1, int x2, int y2,
+                        uint32_t rgb);
+lm_prim_t *lm_scene_text(lm_scene_t *s, const char *text, int x, int base, int font, int align,
+                         int letter_space, uint32_t rgb);
+static inline const char *lm_prim_text(const lm_scene_t *s, const lm_prim_t *p) {
+    return s->pool + p->text;
+}
+
+/* The glow pass's colour: the stroke LM_GLOW_MIX percent over the card. */
+uint32_t lm_glow_rgb(uint32_t card, uint32_t rgb);
+
+/* Everything a primitive can touch, glow included, clipped to its clip
+ * rectangle. Text is estimated generously from the font size, which only
+ * ever repaints a little more than needed. Empty (w or h 0) when clipped
+ * away. */
+lm_rect_t lm_prim_bbox(const lm_scene_t *s, const lm_prim_t *p);
+
+/* What to repaint between two scenes: the boxes of every primitive that
+ * differs (by position in the list), merged into at most `max` rectangles.
+ * `old` NULL means everything in `cur`. Returns the count. */
+int lm_scene_diff(const lm_scene_t *old, const lm_scene_t *cur, lm_rect_t *out, int max);
+
 typedef struct {
     const char *name;
-    int nlamps;                          /* the fractions' length */
+    int nlamps;                          /* the fractions' length; 0 for a self-drawing machine */
     int ncolours;
     uint32_t colours[LM_MAX_COLOURS];    /* full-brightness lamp colours */
     int max_brightness;                  /* percent */
@@ -73,10 +173,37 @@ typedef struct {
     void (*reset)(void);
     void (*advance)(uint32_t ms, float *frac); /* run, then sample and reset */
     void (*layout)(int free_w, lm_layout_t *out);
+    /* Self-drawing machines only (all NULL for the lamp machines). `scene`
+     * describes the picture now, at the width the last `layout` was given;
+     * that layout's lamps and labels are empty and only `drawable` counts. */
+    void (*scene)(lm_scene_t *out);
+    /* Optional: the redraw period it wants now, ms. NULL: LM_REDRAW_MS. Read
+     * at every tick, so it may change while the machine is on screen. */
+    uint32_t (*redraw_ms)(void);
+    /* Optional: false while it has nothing to show (its data is not loaded
+     * yet), and the rotation skips it as if it did not fit. NULL: always. */
+    bool (*available)(void);
 } lm_machine_t;
 
-enum { LM_ALTAIR, LM_PDP8, LM_NMACHINES };
+enum { LM_ALTAIR, LM_PDP8, LM_TAPE, LM_NMACHINES };
 extern const lm_machine_t *const LM_MACHINES[LM_NMACHINES];
+
+/* ---- The one-tape machine's count (sprint 053) ----
+ *
+ * The count lives in Redis (KPIDASH_KEY_LAMPS_TAPE_COUNT). The poll, not the
+ * machine, does the I/O, once a second: while a count is pending it writes
+ * it, otherwise it reads the key back. Until the first read the machine is
+ * not available, so a dashboard that has not heard from Redis never starts
+ * counting from zero over a count it could not see. */
+
+/* The poll read the key: `count` (0 when the key is absent). Ignored while a
+ * count is pending, so a stale read cannot roll the machine back. */
+void lm_tape_loaded(uint64_t count);
+/* True, with the count to write, when the machine has counted past what the
+ * poll last wrote or read. */
+bool lm_tape_pending(uint64_t *count);
+/* The poll wrote `count`. */
+void lm_tape_written(uint64_t count);
 
 /* `colour`'s LM_LEVELS fills as 0xRRGGBB, dark to bright, mixed as both
  * mock-ups do: off is the card LM_OFF_MIX percent toward the lamp, and the

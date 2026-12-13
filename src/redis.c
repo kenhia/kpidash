@@ -441,6 +441,58 @@ void redis_poll(void) {
     freeReplyObject(smr);
 }
 
+/* ---- Counts (WI #5381, sprint 053: the one-tape machine's) ---- */
+
+bool redis_parse_count(const char *s, uint64_t *out) {
+    if (!s)
+        return false;
+    while (isspace((unsigned char)*s))
+        s++;
+    if (!isdigit((unsigned char)*s))
+        return false;
+    uint64_t v = 0;
+    for (; isdigit((unsigned char)*s); s++) {
+        uint64_t d = (uint64_t)(*s - '0');
+        if (v > (UINT64_MAX - d) / 10)
+            return false;
+        v = v * 10 + d;
+    }
+    while (isspace((unsigned char)*s))
+        s++;
+    if (*s)
+        return false;
+    *out = v;
+    return true;
+}
+
+int redis_get_count(const char *key, uint64_t *out) {
+    if (!g_ctx || g_ctx->err)
+        return -1;
+    redisReply *r = redisCommand(g_ctx, "GET %s", key);
+    int ret = -1;
+    if (r && r->type == REDIS_REPLY_NIL) {
+        *out = 0;
+        ret = 0;
+    } else if (r && r->type == REDIS_REPLY_STRING) {
+        ret = redis_parse_count(r->str, out) ? 1 : 0;
+        if (!ret)
+            *out = 0;
+    }
+    if (r)
+        freeReplyObject(r);
+    return ret;
+}
+
+bool redis_set_count(const char *key, uint64_t n) {
+    if (!g_ctx || g_ctx->err)
+        return false;
+    redisReply *r = redisCommand(g_ctx, "SET %s %llu", key, (unsigned long long)n);
+    bool ok = r && r->type == REDIS_REPLY_STATUS;
+    if (r)
+        freeReplyObject(r);
+    return ok;
+}
+
 /* ---- Round-trip diagnostic ---- */
 
 bool redis_roundtrip_check(void) {

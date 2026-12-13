@@ -312,6 +312,22 @@ int main(void) {
     CHECK(redis_parse_lamp_period("86401") == LM_PERIOD_MAX_S);  /* clamped down */
     CHECK(redis_parse_lamp_period("99999999999999999999") == LM_PERIOD_MAX_S);
 
+    /* WI #5381: the one-tape machine's count */
+    uint64_t cnt = 7;
+    CHECK(!redis_parse_count(NULL, &cnt) && cnt == 7);
+    CHECK(!redis_parse_count("", &cnt));
+    CHECK(redis_parse_count("0", &cnt) && cnt == 0);
+    CHECK(redis_parse_count("1000003", &cnt) && cnt == 1000003);
+    CHECK(redis_parse_count(" 42\n", &cnt) && cnt == 42);
+    CHECK(redis_parse_count("18446744073709551615", &cnt) && cnt == UINT64_MAX);
+    cnt = 7;
+    CHECK(!redis_parse_count("18446744073709551616", &cnt) && cnt == 7); /* overflow */
+    CHECK(!redis_parse_count("-1", &cnt));
+    CHECK(!redis_parse_count("+1", &cnt));
+    CHECK(!redis_parse_count("1,000", &cnt));
+    CHECK(!redis_parse_count("12 3", &cnt));
+    CHECK(!redis_parse_count("1.5", &cnt));
+
     printf("test_redis_json: %d passed, %d failed\n", passed, failed);
     return failed > 0 ? 1 : 0;
 }

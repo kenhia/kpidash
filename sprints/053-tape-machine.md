@@ -47,4 +47,145 @@ Decisions proposed in it, each a control with the recommendation as default:
   cuts rather than eases, the edge just taken stays white until the next step.
 - Small arrowheads on the diagram's edges.
 
-Status: awaiting Ken's approval.
+Ken approved it as recommended (relayed by the overseer, comment 5614 on
+WI 5381), all six points.
+
+## The interface (step 2)
+
+The proposal named four needs, for this machine and for the-signal's panel
+(WI 5405, "Notes for the C side"). This is how each is met in
+`src/lampmach.h`:
+
+1. **A draw callback.** A machine with no lamps sets `scene(lm_scene_t *)`.
+   It describes its whole picture as a display list: lines, outlined
+   rectangles, arcs, filled triangles and text. Each primitive has an opaque
+   colour, an optional glow and an optional clip rectangle. The list is pure
+   data, so the gate can test a layout at every width without LVGL. The
+   widget draws it in one object from `LV_EVENT_DRAW_MAIN`. WI 5405's scene
+   vocabulary (lines, rings, dots, text in layers) maps onto these
+   primitives; its layers would become clip rectangles and ordering.
+2. **A redraw period the machine chooses.** The optional
+   `redraw_ms()` is read on every tick, and the panel's timer follows it.
+   The tape machine asks for 1000 ms; NULL keeps the lamp machines at 500.
+   It is a function, not a constant, so a feed can change it at run time
+   (WI 5405's `scene.redraw_ms`). The stall cap scales with it
+   (`lm_catchup_ms`, 6/5 of the period), which is the old 600 ms at 500 ms.
+3. **"Not drawable".** Two routes. `layout(w).drawable` is the width answer,
+   as before. The new optional `available()` is the "nothing to show yet"
+   answer: the rotation skips such a machine as if it did not fit. The tape
+   machine is unavailable until its count has been read. WI 5405's "never
+   seen in this run" is the same case.
+4. **Repaint only what changed.** The widget keeps the previous scene, and
+   `lm_scene_diff` compares the two primitive by primitive. Text is compared
+   by content. A changed clip rectangle counts as a change to everything
+   clipped to it. Only the boxes of primitives that differ are invalidated,
+   merged into at most 8 rectangles; when there are more, they are merged,
+   never dropped. The draw callback skips primitives outside the area being
+   drawn. This covers WI 5405's "compare what is drawn before repainting"
+   with no machine-side bookkeeping. A tape step repaints the tape strip,
+   the diagram and the count, never the frame or the title (tested).
+
+**Glow** is one shared pass in the widget: the stroke drawn first, 6 px
+wider (`LM_GLOW_EXTRA`), in `lm_glow_rgb` = 28 % of its colour over the card
+(`LM_GLOW_MIX`, WI 5405's figure). It is opaque, so it costs no read-back.
+
+The Altair and PDP-8 adapters are unchanged. Their `render_lamp_panel`
+output at 8, 12 and 14 cards is **byte-identical** to the pre-sprint binary
+(`build-native`, 2026-12-05; `cmp` on all six BMPs).
+
+## The model (step 3)
+
+`src/tape.{h,c}`, pure. The tape is 72 cells, enough for every bit of a
+64-bit count. `tape_advance` steps once per 1000 ms. A tick up to 100 ms
+early still steps, so lv_timer jitter neither skips nor doubles a step. A
+long stall owes at most two steps.
+
+`tests/test_tape.c` (156 checks) covers:
+
+- each row of the transition table;
+- the first three increments (1, 10, 11);
+- binary(count) on the tape after every increment, up to 5000;
+- restoring from eight counts up to 2^64−1;
+- a restored machine stepping in lockstep with one that never stopped;
+- the step timing;
+- the layout and scene at every width from 0 to 3792, with every primitive
+  inside the card and no overflow;
+- the edge flash for all four edges;
+- the scene helpers' limits and the diff;
+- the persistence rules;
+- the rotation with three machines.
+
+`test_redis_json` gained the count parser's cases.
+
+**A correction to the work item's arithmetic.** An increment costs
+t(c−1) + t(c) + 2 transitions, where t is the number of trailing ones. That
+averages **four**, not the "2k+3, about five" in WI 5381. The test asserts
+the exact formula. At one transition a second the machine counts about
+21,600 a day on screen, not 17K.
+
+## The count in Redis (step 4)
+
+`kpidash:lamps:tape:count`, a decimal string with no TTL. Documented in
+CLIENT-PROTOCOL.md §9.8 and declared in `protocol.h`.
+
+The I/O runs in `main.c`'s `sync_tape_count`, after `redis_poll`, and issues
+one command per 1 s poll on the poll's 50 ms timeout:
+
+- While the machine has counted past what Redis holds, it SETs the count.
+- Otherwise it GETs the key, which is how the count arrives after a start
+  and how a hand edit is picked up while the machine is off screen.
+- A read is ignored while a write is pending, so a stale value cannot roll
+  the count back.
+
+It lives in `main.c` rather than `redis.c` because `redis.c` links into
+several tests. `redis.c` gained only the generic `redis_get_count`,
+`redis_set_count` and `redis_parse_count`.
+
+## Rotation (step 5)
+
+`lm_rotation_tick` and the widget already loop over `LM_NMACHINES`, so
+`LM_TAPE` took its place with no selector changes. The existing two-machine
+rotation tests pass unchanged, because the tape is `false` in their arrays.
+`test_tape` adds Altair → PDP-8 → tape → Altair, and skipping the tape while
+it is unavailable.
+
+## One deviation from the approved mock-up
+
+The mock-up drew the tape-only layout from 240 px. The LVGL title,
+"ONE-TAPE MACHINE" at 16 px with 5 px letter spacing, needs about 300 px, so
+`TAPE_MIN_W` is **320**. No reachable card count lands between 240 and 372:
+15 cards leave 372 px and 16 leave 144. Nothing that can appear on the panel
+changes. The mock-up's text and code were updated to match.
+
+## Renders
+
+`render_lamp_panel … tape` is added at 6, 12, 13, 14, 15 and 16 cards. The
+harness reloads a count of 1,000,003. At 12 cards, after 4 s, it matches the
+approved mock-up still `tape-n12` (same state, 4 steps from 1,000,003). The
+renders draw 97 primitives at 12 cards, 161 at 6 and 30 at 15. Nothing is
+drawn outside the panel's span.
+
+## Gates
+
+- `just check`: all green. ctest 26/26 (test_tape is new),
+  `check-release` at `-O3 -Werror`, client 174 passed, units, scripts, and
+  fonts 25/25.
+- `just check-warnings-full`: the whole tree at `-O3 -Werror` with no
+  warnings. Its ctest renders pass 17/17, including the six new tape
+  renders.
+
+## Pre-ship reading (CPU)
+
+**12.4 % of a core** on the current build, before any deploy. Method, as in
+045: 120 s of `utime + stime` from `/proc` at 100 Hz, 1491 ticks, ending
+23:40:14 PST on 2026-12-12. Process `kpidash.service` pid 50002. Probed from
+kai, the deploy host, over ssh, with no second process started.
+
+The service started at 2026-12-09 20:16:11 PST and the period key was absent
+(900 s). That puts the window 1323 to 1443 s into the 1800 s cycle, which is
+the **PDP-8's** half (inferred, not captured). 045 recorded 10.7 and
+11.6 %, and single readings across 042 to 045 ran from 8.4 to 11.6 %.
+
+The after reading, with the tape machine on screen for the whole window,
+belongs to the deploy. It will be taken by 045's method: the period key set
+long enough to hold the tape on screen around a 120 s window, then deleted.

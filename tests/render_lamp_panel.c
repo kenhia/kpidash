@@ -3,14 +3,15 @@
  * tree (it needs LVGL), so the panel can be compared with the mock-ups'
  * sprints/planning/altair-widths.png and pdp8-widths.png without a Pi.
  *
- *   render_lamp_panel <out.bmp> <status cards> [seconds] [altair|pdp8]
+ *   render_lamp_panel <out.bmp> <status cards> [seconds] [altair|pdp8|tape]
  *
  * The canvas is the footer: 3840 × 276, the status cards as plain bordered
  * boxes at the strip's real geometry (220 px on a 228 px pitch from x 24,
  * centred in the strip), then the panel in what they leave, run for
- * `seconds` of emulated time (default 10) in LM_REDRAW_MS steps from reset
- * (the Altair from the widget's fixed seed), so a render is reproducible.
- * The machine defaults to the Altair, which is the rotation's first.
+ * `seconds` of emulated time (default 10) in redraw-period steps from reset
+ * (the Altair from the widget's fixed seed; the one-tape machine, sprint 053,
+ * from a reloaded count of 1,000,003, the mock-up's default), so a render is
+ * reproducible. The machine defaults to the Altair, the rotation's first.
  *
  * Also a test: it fails if anything is drawn in the 8 px gap before the
  * panel or right of the strip's edge (x 3816). */
@@ -38,13 +39,18 @@ static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <out.bmp> <status cards> [seconds] [altair|pdp8]\n",
+        fprintf(stderr, "usage: %s <out.bmp> <status cards> [seconds] [altair|pdp8|tape]\n",
                 argv[0]);
         return 2;
     }
     int n = atoi(argv[2]);
     int secs = argc > 3 ? atoi(argv[3]) : 10;
-    int machine = argc > 4 && strcmp(argv[4], "pdp8") == 0 ? LM_PDP8 : LM_ALTAIR;
+    int machine = LM_ALTAIR;
+    if (argc > 4 && strcmp(argv[4], "pdp8") == 0)
+        machine = LM_PDP8;
+    else if (argc > 4 && strcmp(argv[4], "tape") == 0)
+        machine = LM_TAPE;
+    lm_tape_loaded(1000003); /* what the poll would have read */
 
     lv_init();
     lv_display_t *disp = lv_display_create(SCR_W, FOOTER_H);
@@ -70,12 +76,19 @@ int main(int argc, char **argv) {
     int32_t x0 = PAD_LEFT + n * (CARD_W + CARD_GAP), x1 = PAD_LEFT + STRIP_W;
     lamp_panel_place(p, x0, x1 - x0);
     lamp_panel_show(p, machine);
-    for (int i = 0; i < secs * 1000 / LM_REDRAW_MS; i++)
-        lamp_panel_advance(p, LM_REDRAW_MS);
+    uint32_t period = lamp_panel_period_ms();
+    for (uint32_t i = 0; i < (uint32_t)secs * 1000 / period; i++)
+        lamp_panel_advance(p, period);
 
     static lm_layout_t L;
     LM_MACHINES[machine]->layout(x1 - x0, &L);
-    if (L.drawable)
+    if (L.drawable && LM_MACHINES[machine]->scene) {
+        static lm_scene_t S;
+        LM_MACHINES[machine]->scene(&S);
+        printf("%s, %d cards: free width %d px, %d primitives%s, redraw %u ms\n",
+               LM_MACHINES[machine]->name, n, x1 - x0, S.nprims, S.overflow ? " (OVERFLOW)" : "",
+               (unsigned)period);
+    } else if (L.drawable)
         printf("%s, %d cards: free width %d px, %d lamps, %d labels, first lamp %d x %d px\n",
                LM_MACHINES[machine]->name, n, x1 - x0, L.nlamps, L.nlabels, L.lamps[0].w,
                L.lamps[0].h);

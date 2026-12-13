@@ -94,8 +94,8 @@ you see is what LVGL can draw cheaply on the Pi. Defaults are the recommendation
     by 1.5 and snapped to the repo's fonts (Montserrat Bold 14/16/20/24): cells 42 px on a 42 px
     pitch, symbols 24 px, state names 20 px, edge labels 16 px, captions 14 px, circles of radius 28.</li>
   <li><b>Widths.</b> Free width 730 px or more: tape and state diagram (the diagram takes 38% of the
-    inner width, at most 315 px). 240 to 729 px: the tape alone, and the count drops under the title.
-    Under 240 px: not drawable, and the rotation skips the machine.</li>
+    inner width, at most 315 px). 320 to 729 px: the tape alone, and the count drops under the title.
+    Under 320 px (the title needs about 300): not drawable, and the rotation skips the machine.</li>
   <li><b>Glyphs.</b> → and ␣ are not in the repo's fonts. The arrow and the blank symbol in the edge
     labels are drawn as lines, so no font is regenerated. The blank cell's middle dot · is in the font.</li>
   <li><b>Glow.</b> One shared helper: the line drawn first 6 px wider at 28% over the background, then the
@@ -155,7 +155,7 @@ you see is what LVGL can draw cheaply on the Pi. Defaults are the recommendation
   const PAD = 22, CS = 42, CY0 = 118, R = 28, QY = 126, TITLE_BASE = 40, DIAG_GAP = 16;
   function layout(n) {
     const x0 = BAR_X + n * PITCH, w = BAR_END - x0, inner = w - PAD * 2;
-    if (w < 240) return { mode: 'none', x0, w };
+    if (w < 320) return { mode: 'none', x0, w };
     const dwWant = Math.min(315, Math.round(inner * 0.38));
     const full = w >= 730;
     const dw = full ? dwWant : 0, tw = full ? inner - dw - DIAG_GAP : inner;

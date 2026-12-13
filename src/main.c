@@ -13,6 +13,7 @@
 #include "admitted.h"
 #include "config.h"
 #include "kpidash_version.h"
+#include "lampmach.h"
 #include "logfilter.h"
 #include "lvgl.h"
 #include "memstat.h"
@@ -65,11 +66,28 @@ static void save_admitted_if_changed(void) {
     }
 }
 
+/* WI #5381 (sprint 053): keep the one-tape machine's count in Redis. One
+ * command a poll: while the machine has counted past what Redis holds, write
+ * the count; otherwise read the key back, which is how the count arrives
+ * after a start (the machine is not shown until it has) and how a count
+ * edited by hand is picked up while the machine is off screen. */
+static void sync_tape_count(void) {
+    uint64_t n;
+    if (lm_tape_pending(&n)) {
+        if (redis_set_count(KPIDASH_KEY_LAMPS_TAPE_COUNT, n))
+            lm_tape_written(n);
+        return;
+    }
+    if (redis_get_count(KPIDASH_KEY_LAMPS_TAPE_COUNT, &n) >= 0)
+        lm_tape_loaded(n); /* absent, or not a count: 0, and it starts again */
+}
+
 static void timer_poll_cb(lv_timer_t *t) {
     (void)t;
     if (!redis_reconnect_if_needed())
         return;
     redis_poll();
+    sync_tape_count();
     save_admitted_if_changed();
     ui_refresh();
 }
