@@ -131,6 +131,7 @@ add_executable(kpidash
     src/widgets/agents_card.c
     src/altair.c
     src/pdp8.c
+    src/tape.c
     src/lampmach.c
     src/widgets/lamp_panel.c
     src/icons.c
