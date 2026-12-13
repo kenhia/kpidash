@@ -353,3 +353,26 @@ These were checked live on the branch build:
 - CPU with the panel on screen, at 6 cards, against the Altair and the tape;
 - the one-tape count still advancing;
 - WI 5419's lit curve, with a capture on WI 5419.
+
+## Deployed
+
+- **What and where**: `main` at `b98ae22` (squash of PR #58), deployed to
+  rpi53 with `scripts/deploy.sh` at about 22:30 UTC on 2026-12-13. It
+  reported `service active (NRestarts=0)`, and the running dashboard
+  self-reports `b98ae22 (2026-12-13)`. The cross-link printed no warnings.
+- **Verified live, from main's build**, per the overseer's clearance
+  (korg:5408 comment 5640):
+  - **the-signal takes its turn**: it came on 4th, after the tape, with the
+    period key at 10 s. The String moved between two captures 2 minutes
+    apart. Captures are on WI 5405: `img-1535` (full screen) and `img-1536`
+    (tape and signal strips).
+  - **CPU at today's live width**: **12 footer cards** (the six held-update
+    cards of korg:5226 stand), so the box is about 1048 × 120. Live scene
+    `string` at `redraw_ms` 500. Window 22:31:01–22:33:01 UTC, **1271
+    ticks, 10.59 % of a core**. That sits with the branch figure at the
+    same width (10.35 %), and under the 6-card figure (11.37 %).
+  - **The tape count still advances**: 4406 → 4412 while the tape was held.
+  - **The period key was deleted** at 22:33:04 UTC (`EXISTS` 0).
+- Unchanged: no Redis configuration change, the held-update keys untouched,
+  the-signal's server on kubsdb not stopped. The live stale proof is still
+  Ken's call.
