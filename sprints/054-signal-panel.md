@@ -147,9 +147,10 @@ Named `sigpanel`, not `signal`: a `src/signal.h` shadowed the system
   - Layers are matched by index.
   - `test_drift_and_carry_on` and `test_spin` cover both.
 - **The redraw period**:
-  - `redraw_ms` is floored at `SIG_REDRAW_MIN_MS` = **250**. The String asks
-    for 500 ms, and 250 once the Engine runs, so both are drawn as asked. The
-    Belt sketch's 100 ms steps at 250.
+  - `redraw_ms` is floored at `SIG_REDRAW_MIN_MS`. It was **250** at first,
+    so the String's 500 ms and the Engine's 250 ms were drawn as asked. After
+    the measurement on rpi53 (below) it is **1000** (`a394729`), so the
+    String moves two cells per redraw.
   - The panel ticks at least once a second (`SIG_TICK_MAX_MS`) for the
     diamond and the age. Between motion steps the scene is unchanged and
     repaints nothing.
@@ -195,27 +196,68 @@ Nothing is drawn outside the panel's span: the harness fails on stray pixels.
 - `just check-warnings-full`: the whole tree at `-O3 -Werror`, no warnings.
   Its ctest passes 78/78, including the 14 new signal renders.
 
-## CPU: the risk this sprint cannot measure on kai
+## CPU: measured on rpi53 before the merge (over budget)
 
-The String repaints a 1048 × 120 box every 500 ms, and every 250 ms once the
-Engine runs, with about 600 anti-aliased glyphs in it.
+Kai could not show this cost. The String repaints the whole scene box with
+anti-aliased glyphs at every step. On rpi53, LVGL renders `DIRECT` into the
+DRM framebuffer, so each glyph's edge pixels blend against slow memory: the
+sprint 030 lesson. So I asked the overseer, and the ruling (korg:5408 comment
+5633) was to deploy the branch to rpi53 and measure before the merge.
 
-On rpi53, LVGL renders `DIRECT` into the DRM framebuffer. A glyph's
-anti-aliased edge pixels are blended, and blending reads back from slow
-memory: the sprint 030 lesson in CLAUDE.md. A rough estimate puts that at
-somewhere between a few percent and about 20 % of a core. That range is too
-wide to trust, and kai cannot narrow it.
+**Method**: 045's. `utime + stime` of `kpidash.service` from `/proc`, at
+100 Hz, over **120 s**, with the machine under test held on screen for the
+whole window (`kpidash:cmd:lamps:period` set to 10 to reach it, then 600 to
+hold it). I probed from kai, the deploy host, over ssh, with no second
+process started. Today the footer has **6 status cards**, so the panel is
+about 2424 px wide: a scene box of 2416 × 120 with roughly 1,500 glyphs.
 
-**The acceptance measurement at deploy decides it**: 045's method, 120 s with
-the panel held on screen.
+The live scene was `string`, with `redraw_ms` 500, in every window.
 
-If it is over budget, two levers are ready:
+| Build | On screen | Redraw | Window (UTC, 12-13) | Ticks | % of a core |
+|---|---|---|---|---|---|
+| `2107f03` | the-signal | 500 ms | 08:08:13–08:10:13 | 1622 | **13.5** |
+| `2107f03` | Altair | 500 ms | 08:10:43–08:12:43 | 1266 | 10.55 |
+| `a394729` | the-signal | 1000 ms (floor) | 08:13:46–08:15:46 | 1483 | **12.4** |
+| `a394729` | PDP-8 | 500 ms | 08:16:19–08:18:19 | 1258 | 10.5 |
+| `a394729` | the-signal | 1000 ms (floor) | 08:18:36–08:20:36 | 1566 | **13.05** |
 
-1. Raise `SIG_REDRAW_MIN_MS` to 1000. This is one constant. The String then
-   moves two cells per redraw, at a quarter of the Engine's glyph throughput.
-2. Draw the scene's box into an LVGL layer in ordinary RAM and copy it out
-   opaque. This is a contained change in `scene_draw_cb`, but it is a
-   design change and is not built speculatively.
+- **The machines that already shipped read 10.5 % on the same builds**,
+  inside 045's 10.7–11.6 % and close to the tape's 10.1 % in 053. That is
+  the bar.
+- **At the String's own 500 ms the-signal costs 3 points more** than the
+  other machines (13.5 %).
+- **At the 1000 ms floor it still costs 2 to 2.5 points more** (12.4 and
+  13.05 %). Halving the redraws saved only about 1 point, so each redraw at
+  this width costs roughly 1 % of a core, about 10 ms of Pi time. Some of
+  the excess does not scale with the redraw rate at all.
+- **The Engine's 250 ms** is not shown by the Act 1 scene. At about 1 point
+  per redraw per second, it would cost roughly 4 points over the other
+  machines at this width (about 14.5 %), so the floor would keep it at
+  1000 ms in any case.
+- Fewer cards make the scene box shorter, and the cost would shrink with it.
+  6 cards is what the panel has today.
+
+**Result: over budget at 1000 ms**, the slowest floor the ruling allows. As
+the ruling directs, rpi53 is back on `main`'s build: I deployed `main`
+itself (`86aa38f`, the same code as 053's `7183223`) at 08:22 UTC, because
+`deploy.sh --rollback` would have restored only the previous binary,
+`2107f03`. The period key was deleted at 08:21:55 UTC (`EXISTS` 0).
+
+The lever left is (b): draw the scene's box into an LVGL layer in ordinary
+RAM and copy it out opaque, so the glyphs blend in cached memory. That is a
+design change and, by the ruling, a new slice. It was not built.
+
+## Verified live on the branch build
+
+- **The panel takes its turn**: it came on 4th in the rotation, after the
+  tape, with the period at 10 s. Capture `wi5405-live-signal-6cards.png` is
+  on WI 5405: "THE STRING", "1 DECISION WAITING" with the diamond,
+  "FINISHES IN 126 days", note and log. It matches the mock-up's wide row.
+- **WI 5419 on rpi53**: the one-tape machine's curved edges, lit live, are
+  continuous at every joint, q0→q1 (`img-152d`, zoom `img-152f`) and q1→q0
+  (`img-152e`).
+- **The tape count still advances**: 265 → 267 and 267 → 268 in its turns,
+  and 271 → 272 while held. It was 280 at the end, untouched by this slice.
 
 ## Repaired in passing
 
@@ -224,7 +266,9 @@ both name `sigpanel.c` now, which is this sprint's own upkeep, not a repair.)
 
 ## Follow-ups
 
-None filed. The live checks and captures belong to the deploy:
+None filed by this leg. The CPU result needs a ruling (a new slice for
+lever (b), or a different floor or budget); that is the overseer's and Ken's
+call, raised on korg:5408. These were checked live on the branch build:
 
 - the panel taking its turn;
 - the mock-up look at today's card count, with captures on WI 5405;

@@ -1120,9 +1120,9 @@ It is the lamp panel's fourth machine (§9.7), after the one-tape machine.
 - **What the parser skipped** (bad layers or primitives, past the caps, a
   clamped gauge) is one log line when an adopted record has any, never panel
   text.
-- **`redraw_ms`** is the fastest the scene is drawn, floored at 250 ms here
-  for the CPU budget; motion steps at that period, so the String moves one
-  cell per redraw. The panel still ticks at least once a second for the
+- **`redraw_ms`** is the fastest the scene is drawn, floored at 1000 ms here
+  for rpi53's CPU budget (sprint 054 measured it); motion steps at that
+  period, so the String moves two cells per redraw. The panel still ticks at least once a second for the
   diamond and the age, and an unchanged scene repaints nothing.
 
 ```sh
@@ -1293,8 +1293,8 @@ with no TTL. The dashboard only reads it, on every 1 s poll.
   is skipped until a record has been read in this run, and its motion picks
   up where it left off rather than restarting.
 - The tick is every 500 ms for the lamp machines, every 1000 ms for the
-  one-tape machine, and 250 to 1000 ms for the-signal's panel (its scene's
-  `redraw_ms`), so a change applies within one of those.
+  one-tape machine, and 1000 ms for the-signal's panel (its scene's
+  `redraw_ms` floored at 1000), so a change applies within one of those.
 
 ```bash
 # Fast switch: a minute each (rpi53's Redis needs auth)

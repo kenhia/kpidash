@@ -626,8 +626,9 @@ script above "the page" is the reference renderer.
   `lm_text_width`, which the widget points at LVGL's own measure.
 - **Three clocks.** The wall clock judges staleness only. The motion clock
   runs while the panel is on screen and fresh, restarts when `scene.id`
-  changes, and is read in whole steps of `redraw_ms` (floored at 250 ms), so
-  each String redraw moves one cell. Per-layer bases make a `vx` or `spin`
+  changes, and is read in whole steps of `redraw_ms` (floored at 1000 ms after
+  the sprint 054 measurement on rpi53), so motion never jumps between
+  redraws: the String moves two cells per redraw. Per-layer bases make a `vx` or `spin`
   change under the same id carry on from where the layer is. The diamond
   blinks on the motion clock read in whole panel ticks (at most 1 s).
 - **Scene vocabulary**, sprint 054's additions to `lm_scene_t`: `POLY` (a
