@@ -626,9 +626,8 @@ script above "the page" is the reference renderer.
   `lm_text_width`, which the widget points at LVGL's own measure.
 - **Three clocks.** The wall clock judges staleness only. The motion clock
   runs while the panel is on screen and fresh, restarts when `scene.id`
-  changes, and is read in whole steps of `redraw_ms` (floored at 1000 ms after
-  the sprint 054 measurement on rpi53), so motion never jumps between
-  redraws: the String moves two cells per redraw. Per-layer bases make a `vx` or `spin`
+  changes, and is read in whole steps of `redraw_ms` (floored at 250 ms), so
+  motion never jumps between redraws. Per-layer bases make a `vx` or `spin`
   change under the same id carry on from where the layer is. The diamond
   blinks on the motion clock read in whole panel ticks (at most 1 s).
 - **Scene vocabulary**, sprint 054's additions to `lm_scene_t`: `POLY` (a
@@ -638,6 +637,17 @@ script above "the page" is the reference renderer.
   `lv_draw_character`). Rings are full `ARC`s. The scene's box (x 4 .. w − 4,
   y 38 .. 158) is a clip rectangle; wrap copies wholly outside it, and text
   cells more than a pitch outside it, produce no primitive.
+- **Off-screen scene box.** `sig_scene` names that clip in
+  `lm_scene_t.offscreen`. The widget draws the clip's primitives into an
+  `lv_canvas` over a static XRGB8888 buffer in ordinary RAM
+  (`g_off_px`, 3792 × 120 × 4 = 1,820,160 bytes in BSS, sized for the
+  widest panel, allocated with the process and never freed), fills it with
+  the card colour first, and the canvas is copied to the framebuffer
+  opaque. Anti-aliased glyph edges therefore blend in cached memory, not
+  against the DRM framebuffer (the sprint 030 lesson). At 6 cards the box
+  is 2416 × 120 and uses 1,159,680 bytes of the buffer. Sprint 054
+  measured it on rpi53: the-signal at 11.4 % of a core, the Altair at 9.7 %
+  (direct drawing had cost 13.5 %).
 - **Rounding**: every position is rounded to the nearest pixel, half up,
   after motion. A layer's offset is one number, so drift never changes a
   shape; a turning layer's points are rounded one by one. The canvas

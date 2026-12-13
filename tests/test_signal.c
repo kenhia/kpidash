@@ -296,6 +296,13 @@ static void test_drift_and_carry_on(void) {
     CHECK(load_json(j));
     sig_scene(w, &S, NULL);
     CHECK(first_pt(&S, &x, &y) && x == SIG_SCENE_X + 500 && y == SIG_SCENE_Y + 10);
+    /* the scene's box is the clip drawn off-screen (the widget's RAM canvas) */
+    CHECK(S.offscreen > 0 && S.offscreen <= S.nclips);
+    if (S.offscreen > 0 && S.offscreen <= S.nclips) {
+        lm_rect_t c = S.clips[S.offscreen - 1];
+        CHECK(c.x == SIG_SCENE_X && c.y == SIG_SCENE_Y && c.w == w - 2 * SIG_SCENE_X &&
+              c.h == SIG_SCENE_H);
+    }
     sig_advance(1000);
     sig_scene(w, &S, NULL);
     CHECK(first_pt(&S, &x, &y) && x == SIG_SCENE_X + 468);

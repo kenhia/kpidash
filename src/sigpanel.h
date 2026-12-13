@@ -57,7 +57,8 @@
 
 /* The scene's redraw_ms is the fastest worth drawing (50 .. 60000 on the
  * wire). Under SIG_REDRAW_MIN_MS the panel draws at that instead and motion
- * moves in coarser steps (sprint 054's CPU budget; see the sprint record).
+ * moves in coarser steps (sprint 054; see the sprint record for the CPU
+ * measurement that picked 250).
  * The panel itself ticks at least every SIG_TICK_MAX_MS so the diamond keeps
  * its rhythm and a stale age stays current; an unchanged scene repaints
  * nothing between its own steps. */

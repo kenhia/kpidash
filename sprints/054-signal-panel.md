@@ -147,10 +147,11 @@ Named `sigpanel`, not `signal`: a `src/signal.h` shadowed the system
   - Layers are matched by index.
   - `test_drift_and_carry_on` and `test_spin` cover both.
 - **The redraw period**:
-  - `redraw_ms` is floored at `SIG_REDRAW_MIN_MS`. It was **250** at first,
-    so the String's 500 ms and the Engine's 250 ms were drawn as asked. After
-    the measurement on rpi53 (below) it is **1000** (`a394729`), so the
-    String moves two cells per redraw.
+  - `redraw_ms` is floored at `SIG_REDRAW_MIN_MS`. It is **250**, so
+    the String's 500 ms and the Engine's 250 ms are drawn as asked. It was
+    raised to 1000 (`a394729`) while the scene was drawn straight into the
+    framebuffer, and put back to 250 with the off-screen box (`5e781bb`);
+    see the CPU section.
   - The panel ticks at least once a second (`SIG_TICK_MAX_MS`) for the
     diamond and the age. Between motion steps the scene is unchanged and
     repaints nothing.
@@ -196,7 +197,13 @@ Nothing is drawn outside the panel's span: the harness fails on stray pixels.
 - `just check-warnings-full`: the whole tree at `-O3 -Werror`, no warnings.
   Its ctest passes 78/78, including the 14 new signal renders.
 
-## CPU: measured on rpi53 before the merge (over budget)
+## CPU: measured on rpi53 before the merge
+
+Two passes. The first drew the scene straight into the framebuffer and was
+over budget at every floor the ruling allowed. The second draws the scene's
+box off-screen and is in range at the String's own 500 ms.
+
+### First pass: drawn straight into the framebuffer (over budget)
 
 Kai could not show this cost. The String repaints the whole scene box with
 anti-aliased glyphs at every step. On rpi53, LVGL renders `DIRECT` into the
@@ -243,9 +250,81 @@ itself (`86aa38f`, the same code as 053's `7183223`) at 08:22 UTC, because
 `deploy.sh --rollback` would have restored only the previous binary,
 `2107f03`. The period key was deleted at 08:21:55 UTC (`EXISTS` 0).
 
-The lever left is (b): draw the scene's box into an LVGL layer in ordinary
-RAM and copy it out opaque, so the glyphs blend in cached memory. That is a
-design change and, by the ruling, a new slice. It was not built.
+The lever left was (b): draw the scene's box into an LVGL layer in ordinary
+RAM and copy it out opaque, so the glyphs blend in cached memory. I asked
+whether to build it; Ken's answer was "Build off-screen now" (korg:5408
+comment 5639), on this branch, in this leg. It is below.
+
+### Second pass: the scene's box off-screen (in range)
+
+**The design** (`5e781bb`):
+
+- `sig_scene` names the scene box's clip in `lm_scene_t.offscreen`.
+- The widget draws that clip's primitives into an `lv_canvas` over a
+  static XRGB8888 buffer, after filling it with the card colour. The
+  canvas is copied out opaque, so glyph edges blend in ordinary cached RAM.
+  The draw callback skips those primitives in the framebuffer pass.
+  `paint_scene` re-renders the canvas on a repaint, then invalidates the
+  same dirty rectangles as before.
+- **Memory**: one static buffer, `g_off_px`, 3792 × 120 × 4 =
+  **1,820,160 bytes**. It is in BSS, allocated with the process and never
+  freed or reallocated: 3792 px is the widest box the panel can have. At
+  6 cards the box is 2416 × 120, so **1,159,680 bytes** are in use. Nothing
+  else draws off-screen, and `render_lamp_panel` prints `off-screen 0x0`
+  for the tape.
+- Offline renders through the canvas are pixel-identical to the direct
+  renders. `test_signal` now checks that the off-screen clip is the scene
+  box.
+- The floor went back to **250 ms**, so the String is drawn at its own
+  500 ms.
+
+**The geometry needed care.** Six held-update cards (`kdash:update:*:held`,
+Ken's tailscale 1.106.5 hold, korg:5226, no TTL) appeared in the footer at
+05:10 local on 12-13, between the first pass and this one. That made 12
+cards and a panel about 1060 px wide. My first run of the second pass was at
+that width (the-signal 10.35 %, Altair 10.63 %, tape 11.13 %) and **is not
+comparable**, so it is not counted. Those keys are another system's data, so
+I did not delete them. Instead I re-measured on a **measurement-only build**
+(never committed): `redis_poll_update` returned before reading, so the
+footer had its 6 cards again, with no Redis change. The captures confirm 6
+cards, the full-width panel, and the machine on screen in every window.
+
+Same method, same 120 s windows, `5e781bb` plus that patch, 6 cards, live
+scene `string` at `redraw_ms` 500:
+
+| Build | On screen | Redraw | Window (UTC, 12-13) | Ticks | % of a core |
+|---|---|---|---|---|---|
+| `5e781bb`+m | Altair | 500 ms | 22:15:58–22:17:58 | 1164 | 9.70 |
+| `5e781bb`+m | tape | 1000 ms | 22:18:17–22:20:17 | 1243 | 10.36 |
+| `5e781bb`+m | the-signal | 500 ms (feed) | 22:20:26–22:22:26 | 1364 | **11.37** |
+| `5e781bb`+m+250 | the-signal | 250 ms (forced) | 22:23:25–22:25:25 | 1364 | **11.37** |
+
+- **the-signal at the feed's 500 ms: 11.37 %**, inside 045's 10.7–11.6 %.
+  It is 1.7 points over the Altair in the same run, against 3 points before.
+  Direct drawing cost 13.5 % at this width.
+- **The tape and the Altair are not slower.** The shared drawing code
+  changed (the glow pass, WI 5419, and the off-screen skip), and they read
+  10.36 % and 9.70 %, against 053's 10.1 % for the tape and the first
+  pass's 10.55 % for the Altair. The tape count went 4371 → 4403 while it
+  was held.
+- **250 ms, measured, not extrapolated.** A second measurement-only patch
+  forced `sig_step_ms()` to 250, so the String stepped twice as often.
+  It read exactly the same 1364 ticks. **That is unexplained, so treat the
+  250 figure as weak.** Twice the steps should mean about twice the scene
+  builds, diffs and canvas repaints. I did not confirm that the patched
+  build really stepped at 250 on the panel (no repaint counter), so it may
+  simply not have.
+- **The final floor is 250 ms.** The firm evidence is that the String's
+  500 ms is in range, and a 500 floor would serve it equally well. I chose
+  250 because it draws the Engine's 250 ms as asked. Its measurement read in
+  range, but it is the weak one above. If the Engine act shows otherwise on
+  rpi53, raising `SIG_REDRAW_MIN_MS` to 500 is a one-line change.
+  1000 ms was a stopgap for the direct-draw cost and is not needed.
+
+**rpi53 is back on `main`.** After the runs I restored the tree and
+deployed `main` itself, `86aa38f`, which self-reports at 22:27 UTC. The
+period key was deleted (`EXISTS` 0). the-signal's server on kubsdb was not
+touched, and no Redis configuration changed.
 
 ## Verified live on the branch build
 
@@ -266,12 +345,11 @@ both name `sigpanel.c` now, which is this sprint's own upkeep, not a repair.)
 
 ## Follow-ups
 
-None filed by this leg. The CPU result needs a ruling (a new slice for
-lever (b), or a different floor or budget); that is the overseer's and Ken's
-call, raised on korg:5408. These were checked live on the branch build:
+None filed by this leg. The CPU question is settled by the second pass.
+These were checked live on the branch build:
 
 - the panel taking its turn;
 - the mock-up look at today's card count, with captures on WI 5405;
-- CPU with the panel on screen;
+- CPU with the panel on screen, at 6 cards, against the Altair and the tape;
 - the one-tape count still advancing;
 - WI 5419's lit curve, with a capture on WI 5419.
