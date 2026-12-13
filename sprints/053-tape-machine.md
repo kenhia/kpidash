@@ -189,3 +189,64 @@ the **PDP-8's** half (inferred, not captured). 045 recorded 10.7 and
 The after reading, with the tape machine on screen for the whole window,
 belongs to the deploy. It will be taken by 045's method: the period key set
 long enough to hold the tape on screen around a 120 s window, then deleted.
+
+## Deployed
+
+Deployed on 2026-12-12 at 23:44 PST (07:44 UTC on 12-13), in the ship turn,
+after the overseer's clearance (korg:5407 comment 5626). It went to rpi53
+with `scripts/deploy.sh` from kai. There is no `.sprint-deploy`.
+
+- **`7183223`** (PR #57).
+  - The service is active (NRestarts=0).
+  - The dashboard self-reports `7183223 (2026-12-13)`.
+  - `just check` and `just check-warnings-full` passed on the merged `main`
+    first.
+  - The aarch64 build and link printed no warnings.
+- **The tape takes its turn.** The count key did not exist before, and the
+  period key was absent.
+  - I set `kpidash:cmd:lamps:period` to 10. 13 s later the key appeared with
+    count 1 (07:44:46 UTC): the machine had loaded the absent key as 0,
+    become available, and come on screen after the Altair and the PDP-8.
+  - I then set the period to 600 to hold it on screen. It counted 1 → 3 in
+    the next 8 s.
+- **Live capture** (`krpidss`, from kai): `img-1529` on WI 5381, the footer's
+  right end at full resolution.
+  - Count 4, q1 active in cyan, the q0→q1 edge just taken in white, and
+    blanks drawn as middle dots.
+  - It matches the mock-up, with one defect: a lit *curved* edge reads
+    **dashed** (zoom `img-152a`). Each of the curve's 10 segments draws its
+    glow and then its stroke, so the next segment's glow paints over the
+    joint. The offline stills had a loop lit, not a curve, so they never
+    showed it. The fix is to draw all glow passes before all strokes. Filed
+    as **WI 5419**, because the clearance rules that a fix after the merge is
+    a new slice. Proposed for 054, which uses the same draw path.
+- **Panel CPU, with the tape on screen: 10.1 % of a core.**
+  - Method, as in 045: 1216 ticks of `utime + stime` from `/proc` at 100 Hz
+    over **120 s**, 07:45:16 to 07:47:16 UTC (23:45 to 23:47 PST), pid 427960.
+  - The whole window sat inside the tape's showing. It came on at about
+    07:44:45, and with the period at 600 it would have stayed on until about
+    07:54:45.
+  - Before the ship it read 12.4 % on the old build with the PDP-8 on screen.
+    045 recorded 10.7 and 11.6 %. The tape machine, its once-a-second
+    repaint and the glow pass add nothing measurable.
+  - The count went 9 → 39 in the window: 30 increments in 120 transitions,
+    four per increment, as corrected above.
+  - I probed from kai, the deploy host, over ssh, with no second process
+    started.
+- **The count survives a restart.**
+  - Count 41 at 07:47:23 UTC; then `systemctl restart kpidash.service`. The
+    service came back active and the key still read 41.
+  - I set the period to 10 to bring the tape back. 23 s later it counted
+    41 → 42 (07:47:49 UTC), continuing from the persisted count rather than
+    from 0.
+- **The period key was deleted** at 07:48:01 UTC (`EXISTS` 0), so the 900 s
+  default is back.
+- **Redis durability** (read only, nothing changed), as the overseer asked:
+  - rpi53's Redis snapshots RDB on `save 3600 1 300 100 60 10000`, with
+    `appendonly no`. The last save was 07:45:04 UTC, status ok, in
+    `/var/lib/redis`.
+  - The panel's telemetry writes make a snapshot at least every 300 s. So a
+    Redis crash or power cut loses at most about five minutes of counting,
+    roughly 75 counts at the panel's four transitions per count. It never
+    loses the whole count, unless `dump.rdb` itself is lost. The key has no
+    TTL (`TTL` -1).
