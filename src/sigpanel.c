@@ -545,6 +545,8 @@ static void layer_copy(ctx_t *c, const kdash_signal_panel_t *r, const kdash_sign
 static void scene(ctx_t *c, const kdash_signal_panel_t *r, int w, sig_stats_t *st) {
     const int W = w - 2 * SIG_SCENE_X;
     c->clip = lm_scene_clip(c->s, SIG_SCENE_X, SIG_SCENE_Y, W, SIG_SCENE_H);
+    /* the scene box is drawn off-screen (sprint 054's rpi53 measurement) */
+    c->s->offscreen = (uint8_t)c->clip;
     double t = sig_time_s();
     for (int i = 0; i < r->layers_count; i++) {
         const kdash_signal_layer_t *l = &r->layers[i];

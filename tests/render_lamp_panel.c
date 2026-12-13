@@ -110,9 +110,11 @@ int main(int argc, char **argv) {
     if (L.drawable && LM_MACHINES[machine]->scene) {
         static lm_scene_t S;
         LM_MACHINES[machine]->scene(&S);
-        printf("%s, %d cards: free width %d px, %d primitives%s, redraw %u ms\n",
+        int ox, oy, ow, oh;
+        lamp_panel_offscreen(&ox, &oy, &ow, &oh);
+        printf("%s, %d cards: free width %d px, %d primitives%s, redraw %u ms, off-screen %dx%d\n",
                LM_MACHINES[machine]->name, n, x1 - x0, S.nprims, S.overflow ? " (OVERFLOW)" : "",
-               (unsigned)period);
+               (unsigned)period, ow, oh);
     } else if (L.drawable)
         printf("%s, %d cards: free width %d px, %d lamps, %d labels, first lamp %d x %d px\n",
                LM_MACHINES[machine]->name, n, x1 - x0, L.nlamps, L.nlabels, L.lamps[0].w,

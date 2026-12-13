@@ -159,6 +159,11 @@ typedef struct {
     int pts_used;
     int16_t pts[LM_POINT_POOL][2];
     bool overflow;       /* something did not fit and was dropped */
+    /* Sprint 054: 0, or a clip id whose rectangle the widget draws off-screen,
+     * in ordinary RAM, and copies out opaque. For a region that repaints a lot
+     * of anti-aliased text: on rpi53 that blending is otherwise done against
+     * the DRM framebuffer. Only primitives clipped to it are drawn there. */
+    uint8_t offscreen;
 } lm_scene_t;
 
 void lm_scene_clear(lm_scene_t *s);

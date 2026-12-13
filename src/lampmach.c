@@ -66,6 +66,7 @@ void lm_scene_clear(lm_scene_t *s) {
     s->pool_used = 0;
     s->pts_used = 0;
     s->overflow = false;
+    s->offscreen = 0;
 }
 
 int lm_scene_clip(lm_scene_t *s, int x, int y, int w, int h) {
