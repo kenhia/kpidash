@@ -16,8 +16,15 @@ static const lv_font_t *font_of(int f) {
     case LM_FONT_24: return &lv_font_montserrat_bold_24;
     case LM_FONT_14: return &lv_font_montserrat_bold_14;
     case LM_FONT_16: return &lv_font_montserrat_bold_16;
+    case LM_FONT_36: return &lv_font_montserrat_bold_36;
     default: return &lv_font_montserrat_bold_20;
     }
+}
+
+/* lampmach's text measure, installed at create (sprint 054): the real width,
+ * so the-signal's header and log line lay out as they will draw. */
+static int text_width(const char *text, int font, int letter_space) {
+    return (int)lv_text_get_width(text, (uint32_t)strlen(text), font_of(font), letter_space);
 }
 
 /* One panel on the screen, so its state is file-static. */
@@ -66,6 +73,22 @@ static bool meet(lv_area_t *out, const lv_area_t *a, const lv_area_t *b) {
     out->x1 = LV_MAX(a->x1, b->x1), out->y1 = LV_MAX(a->y1, b->y1);
     out->x2 = LV_MIN(a->x2, b->x2), out->y2 = LV_MIN(a->y2, b->y2);
     return out->x1 <= out->x2 && out->y1 <= out->y2;
+}
+
+/* One UTF-8 character at t[*i], advancing *i (the feed's text is valid
+ * UTF-8; libkdash decoded it from JSON). */
+static uint32_t utf8_next(const char *t, uint32_t *i) {
+    const unsigned char *u = (const unsigned char *)t + *i;
+    uint32_t c = u[0];
+    int n = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+    if (n)
+        c &= 0x3Fu >> n;
+    for (int k = 1; k <= n && u[k]; k++)
+        c = c << 6 | (u[k] & 0x3Fu);
+    *i += 1;
+    while (n-- > 0 && t[*i])
+        *i += 1;
+    return c;
 }
 
 /* One primitive, offset to the object's absolute position. `glow` draws the
@@ -129,6 +152,65 @@ static void draw_prim(lv_layer_t *layer, const lm_scene_t *s, const lm_prim_t *p
         lv_draw_triangle(layer, &d);
         break;
     }
+    case LM_P_POLY: {
+        /* Segment by segment, round at the corners and butt at the ends: a
+         * canvas path with lineJoin round. A closed path is round
+         * everywhere. */
+        const int16_t (*xy)[2] = lm_prim_pts(s, p);
+        int n = p->npts, segs = p->close ? n : n - 1;
+        lv_draw_line_dsc_t d;
+        lv_draw_line_dsc_init(&d);
+        d.width = w;
+        d.color = col;
+        d.opa = LV_OPA_COVER;
+        for (int k = 0; k < segs; k++) {
+            int j = (k + 1) % n;
+            d.p1.x = ox + xy[k][0], d.p1.y = oy + xy[k][1];
+            d.p2.x = ox + xy[j][0], d.p2.y = oy + xy[j][1];
+            d.round_start = p->close || k > 0;
+            d.round_end = p->close || k < segs - 1;
+            lv_draw_line(layer, &d);
+        }
+        break;
+    }
+    case LM_P_DOT: {
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.bg_color = col;
+        d.bg_opa = LV_OPA_COVER;
+        d.radius = LV_RADIUS_CIRCLE;
+        int x = ox + p->x0 - p->r / 2, y = oy + p->y0 - p->r / 2;
+        lv_area_t a = {x, y, x + p->r - 1, y + p->r - 1};
+        lv_draw_rect(layer, &d, &a);
+        break;
+    }
+    case LM_P_CELLS: {
+        /* One glyph per cell, each centred in its own; only the cells the
+         * area being drawn touches. */
+        const lv_font_t *font = font_of(p->font);
+        lv_draw_label_dsc_t d;
+        lv_draw_label_dsc_init(&d);
+        d.font = font;
+        d.color = col;
+        d.opa = LV_OPA_COVER;
+        int32_t lh = lv_font_get_line_height(font), top = oy + p->y0 - lh / 2;
+        const lv_area_t *clip = &layer->_clip_area;
+        if (top > clip->y2 || top + lh < clip->y1)
+            break;
+        uint32_t i = 0;
+        const char *t = lm_prim_text(s, p);
+        for (int k = 0; t[i]; k++) {
+            uint32_t ch = utf8_next(t, &i);
+            if (ch == ' ')
+                continue;
+            int32_t cx = ox + lm_cell_x(p, k), half = p->r / 32 + 2;
+            if (cx + half < clip->x1 || cx - half > clip->x2)
+                continue;
+            lv_point_t at = {cx - (int32_t)lv_font_get_glyph_width(font, ch, 0) / 2, top};
+            lv_draw_character(layer, &d, &at, ch);
+        }
+        break;
+    }
     case LM_P_TEXT: {
         const lv_font_t *font = font_of(p->font);
         lv_draw_label_dsc_t d;
@@ -166,19 +248,26 @@ static void scene_draw_cb(lv_event_t *e) {
     const lm_scene_t *s = g_scene;
     uint32_t card = LM_MACHINES[g_rot.cur]->card_rgb;
     const lv_area_t clip0 = layer->_clip_area;
-    for (int i = 0; i < s->nprims; i++) {
-        const lm_prim_t *p = &s->prims[i];
-        /* Skip what the invalidated area does not touch: a step repaints a
-         * strip, not the card. */
-        lm_rect_t b = lm_prim_bbox(s, p);
-        lv_area_t ba = {c.x1 + b.x, c.y1 + b.y, c.x1 + b.x + b.w - 1, c.y1 + b.y + b.h - 1};
-        lv_area_t clip;
-        if (b.w <= 0 || b.h <= 0 || !meet(&clip, &ba, &clip0))
-            continue;
-        layer->_clip_area = clip; /* the primitive's own clip, too, via its box */
-        if (p->glow)
-            draw_prim(layer, s, p, c.x1, c.y1, card, true);
-        draw_prim(layer, s, p, c.x1, c.y1, card, false);
+    /* Two passes: every glow first, then every primitive, so a glow always
+     * sits under the strokes, as the mock-ups draw it. Drawn per primitive,
+     * a multi-segment line's next glow painted over the previous segment's
+     * stroke at every joint, and a lit curve read as dashed (WI #5419). */
+    for (int pass = 0; pass < 2; pass++) {
+        bool glow = pass == 0;
+        for (int i = 0; i < s->nprims; i++) {
+            const lm_prim_t *p = &s->prims[i];
+            if (glow && !p->glow)
+                continue;
+            /* Skip what the invalidated area does not touch: a step repaints
+             * a strip, not the card. */
+            lm_rect_t b = lm_prim_bbox(s, p);
+            lv_area_t ba = {c.x1 + b.x, c.y1 + b.y, c.x1 + b.x + b.w - 1, c.y1 + b.y + b.h - 1};
+            lv_area_t clip;
+            if (b.w <= 0 || b.h <= 0 || !meet(&clip, &ba, &clip0))
+                continue;
+            layer->_clip_area = clip; /* the primitive's own clip, too, via its box */
+            draw_prim(layer, s, p, c.x1, c.y1, card, glow);
+        }
     }
     layer->_clip_area = clip0;
 }
@@ -317,6 +406,7 @@ static void tick_cb(lv_timer_t *t) {
 }
 
 lv_obj_t *lamp_panel_create(lv_obj_t *parent) {
+    lm_set_text_width(text_width);
     for (int m = 0; m < LM_NMACHINES; m++) {
         const lm_machine_t *M = LM_MACHINES[m];
         for (int c = 0; c < M->ncolours; c++) {

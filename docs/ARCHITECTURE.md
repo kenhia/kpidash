@@ -148,7 +148,8 @@ LVGL/DRM/KMS with no mouse or keyboard interaction.
    lamp-panel machine stays on screen; see CLIENT-PROTOCOL.md §9.7. The
    dashboard also keeps the one-tape machine's count in
    `kpidash:lamps:tape:count` (sprint 053, §9.8), the one key it both writes
-   and reads.
+   and reads. the-signal's panel (sprint 054) reads `kdash:signal:panel`
+   (§8l).
 9. **Screenshot**: `kpidash:screenshot` (consumed via GETDEL) triggers an
    in-process `lv_snapshot_take` → BMP at `/tmp/kpidash-shot.bmp`. Use the
    `krpidss` CLI to fetch a PNG remotely (sprint 011).
@@ -250,6 +251,7 @@ kpidash/
 │   ├── pdp8.{h,c}              # PDP-8/I lamp panel: emulator, lamp sampling, layout, colours (pure, 045)
 │   ├── lampmach.{h,c}          # The lamp panel's machine interface, adapters, scenes, rotation (pure, 045, 053)
 │   ├── tape.{h,c}              # One-tape machine: transition table, count, layout, scene (pure, 053)
+│   ├── sigpanel.{h,c}          # the-signal's panel: record, motion clock, words, scene (pure, 054)
 │   ├── redis.{h,c}             # hiredis poll cycle + JSON parsing (cJSON)
 │   ├── status.{h,c}            # In-memory status message FIFO queue
 │   ├── ui.{h,c}                # Screen layout + redis error overlay
@@ -293,6 +295,7 @@ kpidash/
 │   ├── test_pdp8.c             # PDP-8 model: instructions, programs vs the mock-up, lamp time, layout (045)
 │   ├── test_lampmach.c         # Machine interface (the Altair unchanged), palettes, rotation (045)
 │   ├── test_tape.c             # One-tape machine, layout at every width, scene diff, count persistence (053)
+│   ├── test_signal.c           # the-signal's panel: record, staleness, motion, words, vocabulary, capacity (054)
 │   ├── test_widget_leak.c      # Widget leak regression (needs LVGL)
 │   ├── render_host_columns.c   # Offline render of the host columns to BMP (tool)
 │   ├── render_nas_card.c       # Offline render of the NAS card, four states (tool)
@@ -599,14 +602,60 @@ The mock-up `sprints/planning/tape-mockups.html` is its specification.
     until the poll has read its count.
   - **Glow**: the shared pass draws the stroke 6 px wider first, at 28 % of
     its colour over the card. Everything is opaque.
-  - the-signal's panel (WI #5405) is meant to be the next machine built
-    this way.
+  - the-signal's panel (WI #5405, sprint 054, below) is the second
+    machine built this way.
 - **The count** (`kpidash:lamps:tape:count`, CLIENT-PROTOCOL.md §9.8) is
   synced by `sync_tape_count` in `main.c`, after `redis_poll`. Each 1 s poll
   issues one command, on the poll's 50 ms timeout. While the machine has
   counted past what Redis holds, the poll SETs the count. Otherwise it GETs
   the key back. A read is ignored while a write is pending, so a stale value
   cannot roll the count back.
+
+Sprint 054 (WI #5405) added the fourth machine, the-signal's panel, drawn
+from the record `kdash:signal:panel` (CLIENT-PROTOCOL.md §8l). It is a
+renderer: the-signal decides the picture, so later acts need no release
+here. The approved mock-up, `sprints/planning/signal-panel-mockup.html`
+(copied from the-signal at `9a648fb`), is the specification; the part of its
+script above "the page" is the reference renderer.
+
+- **Model** (`src/sigpanel.c`, pure): the record, parsed by libkdash into a
+  static struct with a static scratch (90 KB each), so a rejected record
+  leaves the last good one up; staleness against the wall clock the poll
+  hands it; a motion clock; and `sig_scene`, which lays out the words and
+  builds the picture as a scene. Text is measured through
+  `lm_text_width`, which the widget points at LVGL's own measure.
+- **Three clocks.** The wall clock judges staleness only. The motion clock
+  runs while the panel is on screen and fresh, restarts when `scene.id`
+  changes, and is read in whole steps of `redraw_ms` (floored at 250 ms), so
+  each String redraw moves one cell. Per-layer bases make a `vx` or `spin`
+  change under the same id carry on from where the layer is. The diamond
+  blinks on the motion clock read in whole panel ticks (at most 1 s).
+- **Scene vocabulary**, sprint 054's additions to `lm_scene_t`: `POLY` (a
+  polyline from a point pool, round at its corners and butt at its ends, as
+  a canvas path with lineJoin round), `DOT` (a filled circle) and `CELLS`
+  (one character per cell, each centred in it, drawn glyph by glyph with
+  `lv_draw_character`). Rings are full `ARC`s. The scene's box (x 4 .. w − 4,
+  y 38 .. 158) is a clip rectangle; wrap copies wholly outside it, and text
+  cells more than a pitch outside it, produce no primitive.
+- **Rounding**: every position is rounded to the nearest pixel, half up,
+  after motion. A layer's offset is one number, so drift never changes a
+  shape; a turning layer's points are rounded one by one. The canvas
+  anti-aliases the fraction instead; the difference is at most half a pixel.
+- **Capacity**: the contract allows far more than a frame should draw (32
+  layers of 16 lines of 64 points, repeated every 64 px). A scene holds 2048
+  primitives, 8192 polyline points and 16 KB of text. The words, frame and
+  ruler go in first, then the layers back to front, so a scene that overflows
+  loses its front layers' last primitives and never the words; `overflow`
+  says so. Every mock-up sample uses well under a tenth of that.
+- **Glow ordering** (WI #5419): the draw callback runs every glow pass
+  first and every stroke second, so a multi-segment line's next glow never
+  paints over the previous segment's stroke. Drawn per primitive it did, and
+  the one-tape machine's lit curve read as dashed on rpi53.
+- **Repaint**: a String step changes every cell run, so it repaints the
+  scene's box (1048 × 120 at 12 cards) and nothing else; a new `ts` with
+  nothing else changed repaints nothing (`test_signal`).
+- **The poll** (`redis_poll_signal`) GETs the key once a second and passes
+  the wall clock on every poll, record or not, so a dead feed ages.
 
 ## Host Columns (sprints 029, 030)
 

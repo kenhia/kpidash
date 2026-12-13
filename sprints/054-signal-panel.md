@@ -1,0 +1,233 @@
+# 054 — Lamp panel: the-signal's panel, drawn from kdash:signal:panel
+
+korg proposal 5408 (program 5409, slice 3), covering WI 5405 and WI 5419.
+Run as a karc leg on kai, under an overseer.
+
+## Goal
+
+The fourth machine in the footer's lamp rotation: the-signal's own panel,
+drawn from one Redis record, `kdash:signal:panel`. The record carries finished
+words and a `scene` of lines, rings, dots and texts in layers that drift,
+repeat, turn and blink. kpidash is the renderer and knows nothing about the
+story. Ken approved the mock-up on 2026-12-12, and it is the specification:
+`sprints/planning/signal-panel-mockup.html`, copied from the-signal at
+`9a648fb`.
+
+The overseer added WI 5419 before launch, to be done first: the glow
+ordering bug found live on the one-tape machine.
+
+## Premise check
+
+- **WI 5419**: holds. `scene_draw_cb` drew each primitive's glow and then its
+  stroke before moving on, so the next segment's glow painted over the joint.
+- **WI 5405**: holds, with two premises settled by the earlier slices.
+  - kdashdata 036 put the parser in libkdash (`kdash_parse_signal_panel`,
+    CD-35). I pinned `lib/kdashdata` at **`2e7e502`**, as the overseer named.
+    kpidash links `kdash_core` only, so it does its own GET, as for
+    `kdash:agents`.
+  - 053's self-drawing interface fits, with the additions below.
+  - The writer is live: `GET kdash:signal:panel` on rpi53 returned a fresh
+    record (ts 4 s old) at 00:03 PST on 12-13. It is in
+    `tests/fixtures/signal/live-string.json`.
+- **No cross-project plan** covers kpidash (the routing table does not list
+  it).
+
+## WI 5419: glow under every stroke
+
+`scene_draw_cb` now makes two passes over the scene: every glow first, then
+every primitive. The per-primitive cull by box is unchanged, so no extra area
+is repainted.
+
+**Offline proof**: I ran `render_lamp_panel … 12 2 tape` at count 1,000,003.
+Two steps in, edge q0→q1 is lit, and the curve is continuous at every joint,
+checked at 6× zoom.
+
+**Owed at deploy**: a live look at rpi53, with a capture attached to WI 5419.
+
+## The interface: what the panel needed (053's open points)
+
+The overseer's carry-forward (comment 5627) listed five places where 053's
+`lm_scene_t` did not fit the-signal's scene. Each was settled as follows.
+
+- **Capacity.** `LM_MAX_PRIMS` went from 384 to 2048. The text pool grew to
+  16 KB. There is a new 8192-point pool for polylines.
+  - A scene is about 120 KB, so every scene is static.
+  - The contract allows far more than any frame should draw: 32 layers of 16
+    lines of 64 points, repeated every 64 px. The **degradation rule**:
+    - the words, frame and ruler go in first;
+    - the layers go in after them, back to front;
+    - a primitive that does not fit is dropped whole, and `overflow` is set.
+  - So an overloaded scene loses its front layers' last primitives and never
+    the words. The words never overlap the scene's box, so the order changes
+    no pixel. `test_capacity` builds a 16 KB record that overflows and checks
+    the words survive.
+  - The fixtures are far below the caps: the String uses about 40
+    primitives, and the Swarm sketch about 300 dots.
+- **Lines.** A new `POLY` primitive is a polyline from the point pool,
+  rather than one primitive per segment. Its corners are round and its ends
+  butt, which is what a canvas path with `lineJoin = round` draws. A closed
+  path is round all round. Its box is stored on the primitive, so the diff
+  and the cull never walk the points. The diff compares the points
+  themselves.
+- **Dots.** A new `DOT` primitive is a filled circle: an opaque
+  `lv_draw_rect` with `LV_RADIUS_CIRCLE`. The diameter is round(2r), so
+  r 1.5 draws 3 px.
+- **Rings** are full `ARC`s, which 053 already had.
+- **Coordinates and rounding.** Positions are rounded to the nearest pixel,
+  half up, **after** motion.
+  - A layer's offset is one number, so drift never distorts a shape.
+  - A turning layer's points are rounded one at a time.
+  - The canvas anti-aliases the fraction instead, so the two differ by at
+    most half a pixel.
+  - `lv_value_precise_t` is `int32_t` here (`LV_USE_FLOAT` is off), so
+    pixels are what LVGL takes anyway.
+  - `test_drift_and_carry_on` pins the half-up rule.
+- **Text.** A new `CELLS` primitive holds one string, a first-cell centre
+  and a pitch in 1/16 px.
+  - The widget draws each character centred in its own cell with
+    `lv_draw_character`, and only the cells the area being drawn touches.
+  - The scene builder keeps only the characters within a pitch of the box,
+    and trims spaces off both ends. Each text in each wrap copy is one
+    primitive.
+  - The feed's font is Montserrat Bold 20, so the mixed text sizes come
+    from the repo's generated fonts. `·`, `’` and `…` are all in their
+    range.
+- **The diff and what is repainted.** A String step moves every cell run,
+  so every `CELLS` primitive differs and the dirty rectangles merge into
+  one. Measured in `test_repaint`: **one rectangle, exactly the scene's
+  box**, 1048 × 120 = 125,760 px at 12 cards. The words, ruler and frame are
+  never repainted by a step. A new `ts` with nothing else changed repaints
+  nothing. So the "compare what is drawn" requirement is met by the diff
+  with no machine-side bookkeeping, as 053 intended.
+- **Also added:**
+  - `LM_FONT_36`, for the headline value.
+  - `lm_mix()`, made public.
+  - `lm_text_width()`: the widget installs LVGL's measure at create. The
+    gate uses an estimate from the font size, so layout stays pure and
+    deterministic.
+
+The one-tape machine is unchanged apart from the glow ordering. Its tests
+pass unchanged, except the machine count, which is now four.
+
+## The machine (`src/sigpanel.{h,c}`)
+
+Named `sigpanel`, not `signal`: a `src/signal.h` shadowed the system
+`<signal.h>` that `main.c` includes.
+
+- **The record**:
+  - It is parsed into a static scratch and copied on success, so a rejected
+    record leaves the last good one up. The struct is 90 KB, and both copies
+    are static.
+  - An unchanged value costs one strcmp.
+  - What the parser skipped is one log line on change, as for
+    `kdash:agents`.
+- **Never seen in this run**: `available()` is false, and the rotation skips
+  the panel. **Under 360 px**: not drawable.
+- **Stale**: judged with `kdash_cadence_stale` (CD-28) against the wall clock
+  the poll hands over every second, record or not.
+  - Everything is drawn at 35 % over the background.
+  - The frame line drops to 20 %.
+  - The motion clock stops.
+  - The header reads `NO SIGNAL · <age>` in orange.
+- **Three clocks**:
+  - The wall clock judges staleness only.
+  - The motion clock runs while the panel is on screen and fresh, and
+    restarts when `scene.id` changes. It is read in whole steps of the
+    scene's `redraw_ms`, as the mock-up's `frozen = tick * every` does, so
+    each String redraw moves exactly one cell.
+  - The diamond blinks on the motion clock read in whole panel ticks.
+  - The motion clock pauses off screen, and `reset` leaves it alone, so the
+    picture carries on from where it was when the panel comes round again.
+    On screen this cannot be told apart from wall time, and it keeps the
+    module pure.
+- **Carry on under the same id**: each layer keeps a base offset, a base
+  angle and the time they were taken.
+  - A changed `vx` or `spin` rebases at the current time, so there is no
+    jump.
+  - Layers are matched by index.
+  - `test_drift_and_carry_on` and `test_spin` cover both.
+- **The redraw period**:
+  - `redraw_ms` is floored at `SIG_REDRAW_MIN_MS` = **250**. The String asks
+    for 500 ms, and 250 once the Engine runs, so both are drawn as asked. The
+    Belt sketch's 100 ms steps at 250.
+  - The panel ticks at least once a second (`SIG_TICK_MAX_MS`) for the
+    diamond and the age. Between motion steps the scene is unchanged and
+    repaints nothing.
+- **The words** are a line-for-line port of `drawPanel`: the header's fit
+  rule, the ruler, the headline, the note, and the log in what is left.
+  - `sig_wrap` is the mock-up's `wrapText`, including its
+    `/.…?$/ → '…'` shortening.
+  - The one measured deviation: the canvas puts letter spacing after every
+    character, the last included, and LVGL only between them. The title's
+    measure adds one space back. At 15 cards (372 px) that is the
+    difference between the mock-up's "1 WAITING" with no title, which now
+    matches, and both.
+
+## Renders
+
+`render_lamp_panel <out> <cards> <s> signal <record.json> [stale s]` draws any
+record offline. ctest renders every mock-up sample, the live record, calc at
+6, 14 and 15 cards, and calc stale at 840 s, which reads "NO SIGNAL · 14 min".
+Compared by eye with the approved still (`panel-mockup.png`):
+
+- **12 cards, calc**: the String's cell runs, "1 DECISION WAITING" with the
+  diamond, "FINISHES IN 15.8 years", and the log. The note is dropped, as in
+  the mock-up.
+- **6, 14 and 15 cards**: the note is back at 6; the title gives way at 15.
+- **quiet / first**: the heartbeat line glows; "1 DECISION WAITING" replaces
+  the act.
+- **stale**: dim, still, orange "NO SIGNAL".
+- **grid, belt, swarm** (the sketches of later acts):
+  - rings and blinking dots;
+  - closed, spinning, glowing rocks and a blinking beam;
+  - spinning rings of dots around a glowing ring.
+
+  The whole vocabulary draws with no act-specific code.
+- **live-string**: "126 days", decision waiting "The schematic", diamond
+  filled.
+
+Nothing is drawn outside the panel's span: the harness fails on stray pixels.
+
+## Gates
+
+- `just check`: green. ctest 27/27 (`test_signal` is new, 230 checks),
+  `check-release` at `-O3 -Werror`, client, units, scripts, fonts.
+- `just check-warnings-full`: the whole tree at `-O3 -Werror`, no warnings.
+  Its ctest passes 78/78, including the 14 new signal renders.
+
+## CPU: the risk this sprint cannot measure on kai
+
+The String repaints a 1048 × 120 box every 500 ms, and every 250 ms once the
+Engine runs, with about 600 anti-aliased glyphs in it.
+
+On rpi53, LVGL renders `DIRECT` into the DRM framebuffer. A glyph's
+anti-aliased edge pixels are blended, and blending reads back from slow
+memory: the sprint 030 lesson in CLAUDE.md. A rough estimate puts that at
+somewhere between a few percent and about 20 % of a core. That range is too
+wide to trust, and kai cannot narrow it.
+
+**The acceptance measurement at deploy decides it**: 045's method, 120 s with
+the panel held on screen.
+
+If it is over budget, two levers are ready:
+
+1. Raise `SIG_REDRAW_MIN_MS` to 1000. This is one constant. The String then
+   moves two cells per redraw, at a quarter of the Engine's glyph throughput.
+2. Draw the scene's box into an LVGL layer in ordinary RAM and copy it out
+   opaque. This is a contained change in `scene_draw_cb`, but it is a
+   design change and is not built speculatively.
+
+## Repaired in passing
+
+None. (`CLAUDE.md` and the justfile list `check-release`'s sources by hand;
+both name `sigpanel.c` now, which is this sprint's own upkeep, not a repair.)
+
+## Follow-ups
+
+None filed. The live checks and captures belong to the deploy:
+
+- the panel taking its turn;
+- the mock-up look at today's card count, with captures on WI 5405;
+- CPU with the panel on screen;
+- the one-tape count still advancing;
+- WI 5419's lit curve, with a capture on WI 5419.

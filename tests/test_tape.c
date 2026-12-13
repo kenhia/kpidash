@@ -533,7 +533,7 @@ static void test_rotation_three(void) {
     const bool tape_only[LM_NMACHINES] = {false, false, true};
     lm_rotation_t r;
     lm_rotation_init(&r);
-    CHECK(LM_NMACHINES == 3);
+    CHECK(LM_NMACHINES == 4);
     CHECK(lm_rotation_tick(&r, 0, 60, all) && r.cur == LM_ALTAIR);
     CHECK(lm_rotation_tick(&r, 60000, 60, all) && r.cur == LM_PDP8);
     CHECK(lm_rotation_tick(&r, 120000, 60, all) && r.cur == LM_TAPE);

@@ -132,6 +132,7 @@ add_executable(kpidash
     src/altair.c
     src/pdp8.c
     src/tape.c
+    src/sigpanel.c
     src/lampmach.c
     src/widgets/lamp_panel.c
     src/icons.c

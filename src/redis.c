@@ -24,6 +24,7 @@
 #include "protocol.h"
 #include "registry.h"
 #include "screenshot.h"
+#include "sigpanel.h"
 #include "status.h"
 #include "ui.h"
 #include "wxstate.h"
@@ -419,6 +420,8 @@ void redis_poll(void) {
     redis_poll_calendar();
     /* Agents card (WI #4695) */
     redis_poll_agents();
+    /* the-signal's lamp-panel machine (WI #5405) */
+    redis_poll_signal();
     /* Card eviction command (WI #374) */
     redis_poll_evict();
     /* Network-health card (WI #4062) */
@@ -1321,4 +1324,36 @@ void redis_poll_agents(void) {
 }
 #else
 void redis_poll_agents(void) { /* test stub */ }
+#endif
+
+/* WI #5405 (sprint 054): one GET of kdash:signal:panel, read only — the-
+ * signal's server owns it (CD-35), on this same Redis like the other central
+ * keys, and sends it within 2 s of a change and at least every 15 s. A record
+ * is at most 16 KB, which libkdash enforces; signal.c keeps the last good one
+ * and the raw value, so an unchanged poll is one strcmp. What the parser
+ * skipped from an adopted record is a log line on change, never panel text.
+ * The wall clock goes over every poll, record or not, so a dead feed ages. */
+#ifndef KPIDASH_TEST_STUBS
+static int observe_signal(const char *json) {
+    int r = sig_observe(json);
+    const kdash_signal_panel_t *p = sig_record();
+    if (r == 1 && p &&
+        (p->layers_skipped || p->layers_truncated || p->prims_skipped || p->prims_truncated ||
+         p->gauge_clamped))
+        fprintf(stderr,
+                "redis: " KDASH_KEY_SIGNAL_PANEL " kept %d layer(s); %d skipped%s, %d "
+                "primitive(s) skipped%s%s\n",
+                p->layers_count, p->layers_skipped, p->layers_truncated ? ", truncated" : "",
+                p->prims_skipped, p->prims_truncated ? ", some truncated" : "",
+                p->gauge_clamped ? ", gauge clamped" : "");
+    return r;
+}
+
+void redis_poll_signal(void) {
+    sig_set_now((long long)time(NULL));
+    if (!g_ctx || g_ctx->err) return;
+    poll_status_key(KDASH_KEY_SIGNAL_PANEL, observe_signal);
+}
+#else
+void redis_poll_signal(void) { /* test stub */ }
 #endif

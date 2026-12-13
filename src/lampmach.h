@@ -27,8 +27,12 @@
  * The widget draws the scene in one callback-drawn object, and compares it
  * with the previous one so only what changed is repainted (lm_scene_diff).
  * Such a machine also chooses its own redraw period, and may say it is not
- * available right now, which the rotation treats like not fitting. The
- * same interface is meant for the-signal's panel (WI #5405).
+ * available right now, which the rotation treats like not fitting.
+ *
+ * Sprint 054 (WI #5405) added the second, the-signal's panel (src/sigpanel.h),
+ * drawn from a Redis record. For it the scene gained polylines, filled dots
+ * and one-character-per-cell text, larger caps, the 36 px font, and a text
+ * measure a machine can lay words out with (lm_text_width).
  *
  * The rotation shows one machine at a time, each for a period Ken sets
  * through Redis (KPIDASH_KEY_CMD_LAMP_PERIOD, parsed in redis.c).
@@ -53,11 +57,21 @@
 uint32_t lm_catchup_ms(uint32_t redraw_ms);
 
 /* Label fonts; the widget maps them to the repo's generated fonts (Montserrat
- * Bold at the size in the name). 14 and 16 came with sprint 053. */
-enum { LM_FONT_20, LM_FONT_24, LM_FONT_14, LM_FONT_16, LM_NFONTS };
+ * Bold at the size in the name). 14 and 16 came with sprint 053, 36 with 054
+ * (the-signal's headline value). */
+enum { LM_FONT_20, LM_FONT_24, LM_FONT_14, LM_FONT_16, LM_FONT_36, LM_NFONTS };
 
 /* Each font's pixel size. */
 int lm_font_px(int font);
+
+/* How wide `text` draws in `font`, px, with `letter_space` between
+ * characters. A machine that lays text out against the width it has (the-
+ * signal's header and log line, sprint 054) asks this. The widget installs
+ * LVGL's own measure at create; until then, and in the gate, an estimate
+ * from the font size is used, so layout stays pure and deterministic. */
+typedef int (*lm_text_width_fn)(const char *text, int font, int letter_space);
+void lm_set_text_width(lm_text_width_fn fn);
+int lm_text_width(const char *text, int font, int letter_space);
 
 typedef struct {
     int16_t x, y, w, h;  /* in the card's frame */
@@ -84,11 +98,18 @@ typedef struct {
 
 /* ---- Scenes: what a self-drawing machine draws (sprint 053) ---- */
 
-enum { LM_P_LINE, LM_P_RECT, LM_P_ARC, LM_P_TRI, LM_P_TEXT };
+enum { LM_P_LINE, LM_P_RECT, LM_P_ARC, LM_P_TRI, LM_P_TEXT, LM_P_POLY, LM_P_DOT, LM_P_CELLS };
 enum { LM_AL_LEFT, LM_AL_CENTRE, LM_AL_RIGHT };
 
-#define LM_MAX_PRIMS 384
-#define LM_TEXT_POOL 4096
+/* Sprint 054 raised the caps for the-signal's panel, whose scene at the
+ * String's density is ~1,300 glyphs in ~20 cell runs and whose sketches of
+ * later acts reach ~300 dots. A scene is ~120 KB, so the widget's two and
+ * any test's are static, never on the stack. Past a cap the primitive is
+ * dropped whole and `overflow` set: the-signal's degradation rule
+ * (src/signal.h) decides what is dropped first. */
+#define LM_MAX_PRIMS 2048
+#define LM_TEXT_POOL 16384
+#define LM_POINT_POOL 8192 /* polyline points, x and y each */
 #define LM_MAX_CLIPS 4
 #define LM_MAX_DIRTY 8
 #define LM_GLOW_EXTRA 6 /* the glow pass is this much wider than the stroke */
@@ -110,14 +131,22 @@ typedef struct {
     uint8_t glow;        /* draw the glow pass under it first (strokes only) */
     uint8_t clip;        /* 0: none; n: clipped to the scene's clips[n - 1] */
     int8_t letter_space; /* text */
+    uint8_t close;       /* POLY: join the last point to the first */
     uint32_t rgb;
     /* LINE: x0,y0 to x1,y1. RECT: the outline's centre line, corners x0,y0 and
      * x1,y1. ARC: centre x0,y0, centre-line radius r, clockwise from a0 to a1
      * degrees (0 is three o'clock). TRI (filled): x0,y0 x1,y1 x2,y2. TEXT:
-     * anchor x0, baseline y0. */
+     * anchor x0, baseline y0.
+     * Sprint 054: POLY: `npts` points from the point pool at `pts`, joined
+     * round at every interior corner (and every corner when `close`), ends
+     * butt, as a canvas path with lineJoin round. DOT (filled circle):
+     * centre x0,y0, diameter r. CELLS: one character per cell, each centred
+     * in it; x0 is cell 0's centre, y0 the characters' middle, r the pitch in
+     * 1/16 px, `text` the characters. */
     int16_t x0, y0, x1, y1, x2, y2;
     int16_t r, a0, a1;
-    uint16_t text;       /* TEXT: offset into the scene's pool */
+    uint16_t text;       /* TEXT, CELLS: offset into the scene's pool */
+    uint16_t pts, npts;  /* POLY: offset into the point pool, and count */
 } lm_prim_t;
 
 typedef struct {
@@ -127,6 +156,8 @@ typedef struct {
     lm_rect_t clips[LM_MAX_CLIPS];
     int pool_used;
     char pool[LM_TEXT_POOL];
+    int pts_used;
+    int16_t pts[LM_POINT_POOL][2];
     bool overflow;       /* something did not fit and was dropped */
 } lm_scene_t;
 
@@ -145,9 +176,28 @@ lm_prim_t *lm_scene_tri(lm_scene_t *s, int x0, int y0, int x1, int y1, int x2, i
                         uint32_t rgb);
 lm_prim_t *lm_scene_text(lm_scene_t *s, const char *text, int x, int base, int font, int align,
                          int letter_space, uint32_t rgb);
+/* Sprint 054. `xy` is npts x, y pairs; 2 to LM_POINT_POOL points. */
+lm_prim_t *lm_scene_poly(lm_scene_t *s, const int16_t (*xy)[2], int npts, bool close, int width,
+                         uint32_t rgb, bool glow);
+lm_prim_t *lm_scene_dot(lm_scene_t *s, int cx, int cy, int diameter, uint32_t rgb);
+/* `pitch16` is the cell pitch in 1/16 px; `cx0` cell 0's centre; `mid` the
+ * characters' middle. Spaces are empty cells. */
+lm_prim_t *lm_scene_cells(lm_scene_t *s, const char *text, int cx0, int mid, int pitch16,
+                          int font, uint32_t rgb);
 static inline const char *lm_prim_text(const lm_scene_t *s, const lm_prim_t *p) {
     return s->pool + p->text;
 }
+static inline const int16_t (*lm_prim_pts(const lm_scene_t *s, const lm_prim_t *p))[2] {
+    return (const int16_t (*)[2])s->pts[p->pts];
+}
+/* A CELLS primitive's cell k centre, px. */
+static inline int lm_cell_x(const lm_prim_t *p, int k) {
+    return p->x0 + (k * p->r + 8) / 16;
+}
+
+/* `b` mixed `percent` of the way from `a`, per channel, rounded half up: the
+ * mock-ups' mix(). Sprint 054 made it public for the-signal's dim and frame. */
+uint32_t lm_mix(uint32_t a, uint32_t b, int percent);
 
 /* The glow pass's colour: the stroke LM_GLOW_MIX percent over the card. */
 uint32_t lm_glow_rgb(uint32_t card, uint32_t rgb);
@@ -185,7 +235,7 @@ typedef struct {
     bool (*available)(void);
 } lm_machine_t;
 
-enum { LM_ALTAIR, LM_PDP8, LM_TAPE, LM_NMACHINES };
+enum { LM_ALTAIR, LM_PDP8, LM_TAPE, LM_SIGNAL, LM_NMACHINES };
 extern const lm_machine_t *const LM_MACHINES[LM_NMACHINES];
 
 /* ---- The one-tape machine's count (sprint 053) ----
