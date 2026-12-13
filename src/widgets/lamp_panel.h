@@ -62,4 +62,8 @@ void lamp_panel_show(lv_obj_t *panel, int machine);
 /* The redraw period in force, ms: the machine on screen's. */
 uint32_t lamp_panel_period_ms(void);
 
+/* The off-screen rectangle in use (sprint 054), in the card's frame; w 0 when
+ * the machine on screen draws everything directly. */
+void lamp_panel_offscreen(int *x, int *y, int *w, int *h);
+
 #endif /* WIDGETS_LAMP_PANEL_H */

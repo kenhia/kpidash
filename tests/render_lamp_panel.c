@@ -4,6 +4,7 @@
  * sprints/planning/altair-widths.png and pdp8-widths.png without a Pi.
  *
  *   render_lamp_panel <out.bmp> <status cards> [seconds] [altair|pdp8|tape]
+ *   render_lamp_panel <out.bmp> <status cards> <seconds> signal <record.json> [stale s]
  *
  * The canvas is the footer: 3840 × 276, the status cards as plain bordered
  * boxes at the strip's real geometry (220 px on a 228 px pitch from x 24,
@@ -12,9 +13,13 @@
  * (the Altair from the widget's fixed seed; the one-tape machine, sprint 053,
  * from a reloaded count of 1,000,003, the mock-up's default), so a render is
  * reproducible. The machine defaults to the Altair, the rotation's first.
+ * the-signal's panel (sprint 054) is drawn from a record file, as the poll
+ * would have read it, with the wall clock at the record's ts plus `stale`
+ * seconds (default 0: fresh), so a stale render needs no dead server.
  *
  * Also a test: it fails if anything is drawn in the 8 px gap before the
  * panel or right of the strip's edge (x 3816). */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -23,6 +28,7 @@
 #include "bmp_write.h"
 #include "lampmach.h"
 #include "layout.h"
+#include "sigpanel.h"
 #include "lvgl.h"
 #include "widgets/lamp_panel.h"
 
@@ -39,8 +45,10 @@ static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <out.bmp> <status cards> [seconds] [altair|pdp8|tape]\n",
-                argv[0]);
+        fprintf(stderr,
+                "usage: %s <out.bmp> <status cards> [seconds] [altair|pdp8|tape]\n"
+                "       %s <out.bmp> <status cards> <seconds> signal <record.json> [stale s]\n",
+                argv[0], argv[0]);
         return 2;
     }
     int n = atoi(argv[2]);
@@ -50,6 +58,23 @@ int main(int argc, char **argv) {
         machine = LM_PDP8;
     else if (argc > 4 && strcmp(argv[4], "tape") == 0)
         machine = LM_TAPE;
+    else if (argc > 5 && strcmp(argv[4], "signal") == 0) {
+        machine = LM_SIGNAL;
+        static char json[KDASH_SIGNAL_RECORD_MAX + 2];
+        FILE *jf = fopen(argv[5], "rb");
+        size_t got = jf ? fread(json, 1, sizeof(json) - 1, jf) : 0;
+        if (jf)
+            fclose(jf);
+        json[got] = '\0';
+        /* the clock first, so the record is judged against it */
+        sig_set_now(0);
+        if (sig_observe(json) != 1) {
+            fprintf(stderr, "%s: not a record libkdash accepts\n", argv[5]);
+            return 1;
+        }
+        long long stale = argc > 6 ? atoll(argv[6]) : 0;
+        sig_set_now((long long)floor(sig_record()->ts) + stale);
+    }
     lm_tape_loaded(1000003); /* what the poll would have read */
 
     lv_init();
@@ -85,9 +110,11 @@ int main(int argc, char **argv) {
     if (L.drawable && LM_MACHINES[machine]->scene) {
         static lm_scene_t S;
         LM_MACHINES[machine]->scene(&S);
-        printf("%s, %d cards: free width %d px, %d primitives%s, redraw %u ms\n",
+        int ox, oy, ow, oh;
+        lamp_panel_offscreen(&ox, &oy, &ow, &oh);
+        printf("%s, %d cards: free width %d px, %d primitives%s, redraw %u ms, off-screen %dx%d\n",
                LM_MACHINES[machine]->name, n, x1 - x0, S.nprims, S.overflow ? " (OVERFLOW)" : "",
-               (unsigned)period);
+               (unsigned)period, ow, oh);
     } else if (L.drawable)
         printf("%s, %d cards: free width %d px, %d lamps, %d labels, first lamp %d x %d px\n",
                LM_MACHINES[machine]->name, n, x1 - x0, L.nlamps, L.nlabels, L.lamps[0].w,

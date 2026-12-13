@@ -413,18 +413,20 @@ if(TARGET lvgl)
         ${CMAKE_SOURCE_DIR}/src/altair.c
         ${CMAKE_SOURCE_DIR}/src/pdp8.c
         ${CMAKE_SOURCE_DIR}/src/tape.c
+        ${CMAKE_SOURCE_DIR}/src/sigpanel.c
         ${CMAKE_SOURCE_DIR}/src/bmp_write.c
         ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_14.c
         ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_16.c
         ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_20.c
         ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_24.c
+        ${CMAKE_SOURCE_DIR}/fonts/lv_font_montserrat_bold_36.c
     )
     target_include_directories(render_lamp_panel PRIVATE
         ${CMAKE_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/fonts
     )
-    target_link_libraries(render_lamp_panel lvgl ${PNG_TEST_LIBRARIES} pthread m)
+    target_link_libraries(render_lamp_panel lvgl kdash_core ${PNG_TEST_LIBRARIES} pthread m)
     target_compile_options(render_lamp_panel PRIVATE -Wall -Wextra -Wno-unused-parameter)
     foreach(ncards 8 12 14 15 16)
         add_test(NAME render_lamp_panel_${ncards}
@@ -439,6 +441,22 @@ if(TARGET lvgl)
         add_test(NAME render_lamp_panel_tape_${ncards}
             COMMAND render_lamp_panel ${CMAKE_CURRENT_BINARY_DIR}/render_lamp_panel_tape_${ncards}.bmp ${ncards} 4 tape)
     endforeach()
+    # Sprint 054: the-signal's panel, every mock-up sample at the mock-up's
+    # default 12 cards and one live record (2026-12-13), plus the narrow and
+    # wide ends and the stale record.
+    foreach(sample quiet first layer1 calc engine done grid belt swarm live-string)
+        add_test(NAME render_lamp_panel_signal_${sample}
+            COMMAND render_lamp_panel ${CMAKE_CURRENT_BINARY_DIR}/render_lamp_panel_signal_${sample}.bmp 12 3
+                    signal ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/signal/${sample}.json)
+    endforeach()
+    foreach(ncards 6 14 15)
+        add_test(NAME render_lamp_panel_signal_calc_${ncards}
+            COMMAND render_lamp_panel ${CMAKE_CURRENT_BINARY_DIR}/render_lamp_panel_signal_calc_${ncards}.bmp ${ncards} 3
+                    signal ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/signal/calc.json)
+    endforeach()
+    add_test(NAME render_lamp_panel_signal_stale
+        COMMAND render_lamp_panel ${CMAKE_CURRENT_BINARY_DIR}/render_lamp_panel_signal_stale.bmp 12 3
+                signal ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/signal/calc.json 840)
 endif()
 
 # WI #4062: the network card's model. Pure — no LVGL, no Redis — and held to
@@ -599,9 +617,10 @@ add_executable(test_lampmach
     ${CMAKE_SOURCE_DIR}/src/altair.c
     ${CMAKE_SOURCE_DIR}/src/pdp8.c
     ${CMAKE_SOURCE_DIR}/src/tape.c
+    ${CMAKE_SOURCE_DIR}/src/sigpanel.c
 )
 target_include_directories(test_lampmach PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pdp8)
-target_link_libraries(test_lampmach m)
+target_link_libraries(test_lampmach kdash_core m)
 target_compile_options(test_lampmach PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME test_lampmach COMMAND test_lampmach)
 
@@ -614,8 +633,30 @@ add_executable(test_tape
     ${CMAKE_SOURCE_DIR}/src/lampmach.c
     ${CMAKE_SOURCE_DIR}/src/altair.c
     ${CMAKE_SOURCE_DIR}/src/pdp8.c
+    ${CMAKE_SOURCE_DIR}/src/sigpanel.c
 )
 target_include_directories(test_tape PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(test_tape m)
+target_link_libraries(test_tape kdash_core m)
 target_compile_options(test_tape PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME test_tape COMMAND test_tape)
+
+# WI #5405 (sprint 054): the-signal's panel -- the record's adoption and
+# staleness, the motion clock, the words' layout against the mock-up's rules,
+# the scene's vocabulary (lines, rings, dots, cell texts; drift, wrap, spin,
+# blink), the capacity rule, and the new scene primitives and their diff.
+# Every mock-up sample is a fixture, and so is every schema example.
+add_executable(test_signal
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_signal.c
+    ${CMAKE_SOURCE_DIR}/src/sigpanel.c
+    ${CMAKE_SOURCE_DIR}/src/lampmach.c
+    ${CMAKE_SOURCE_DIR}/src/altair.c
+    ${CMAKE_SOURCE_DIR}/src/pdp8.c
+    ${CMAKE_SOURCE_DIR}/src/tape.c
+)
+target_include_directories(test_signal PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_signal kdash_core m)
+target_compile_options(test_signal PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_compile_definitions(test_signal PRIVATE
+    SIGNAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/signal"
+    KDASH_SCHEMA_DIR="${CMAKE_SOURCE_DIR}/lib/kdashdata/contracts/schemas")
+add_test(NAME test_signal COMMAND test_signal)

@@ -1086,6 +1086,49 @@ agstate copies it unclamped.
 redis-cli -h rpi53 GET kdash:agents
 ```
 
+## 8l. the-signal's Panel (Sprint 054, WI #5405)
+
+| Key | Type | Written by | Read by | TTL |
+|-----|------|-----------|---------|-----|
+| `kdash:signal:panel` | STRING (JSON, at most 16 KB) | the-signal's server on kubsdb, within 2 s of a change and at least every 15 s | dashboard | none |
+
+**The contract is kdashdata's** (sprint 036, CD-35): schema
+`lib/kdashdata/contracts/schemas/kdash-signal-panel.schema.json`, parsed by
+libkdash's `kdash_parse_signal_panel` (pinned at kdashdata `2e7e502`). One
+record: `ts`, `expected_refresh_s`, finished words (`title`, `accent`, `act`,
+`waiting`, `headline` {label, value, note}, `gauge` {at, of} or null, `log`
+{kind, text} or null), and a `scene`: `id`, `redraw_ms` and up to 32 `layers`
+of lines, rings, dots and texts that drift (`vx`), repeat (`wrap`), turn
+(`spin`) and blink. The-signal's `docs/panel.md` says what each means; this
+repo's `sprints/planning/signal-panel-mockup.html` is the reference renderer.
+
+**The dashboard only reads it.** Never hand-write a record to the live key;
+`tests/render_lamp_panel <out> <cards> <s> signal <record.json> [stale s]`
+draws any record offline, and `tests/fixtures/signal/` holds the mock-up's
+nine samples and one live record.
+
+It is the lamp panel's fourth machine (§9.7), after the one-tape machine.
+
+- **Never seen in this run:** not drawable, and the rotation skips it.
+- **Absent key, rejected record:** the last good record stays up.
+- **Stale** (`ts` older than `expected_refresh_s` plus
+  `KDASH_CADENCE_GRACE_S`, CD-28's rule): everything at 35 %, nothing moves,
+  and the header reads `NO SIGNAL · <age>` in orange.
+- **Decisions waiting** take the act's place in orange with a diamond that
+  fills every other second; when there is not room for both, the title goes.
+- **Under 360 px:** not drawable.
+- **What the parser skipped** (bad layers or primitives, past the caps, a
+  clamped gauge) is one log line when an adopted record has any, never panel
+  text.
+- **`redraw_ms`** is the fastest the scene is drawn, floored at 250 ms here;
+  motion steps at that period. The panel still ticks at least once a second for the
+  diamond and the age, and an unchanged scene repaints nothing.
+
+```sh
+# What the panel reads (rpi53 Redis needs auth) — read only
+redis-cli -h rpi53 GET kdash:signal:panel
+```
+
 ---
 
 ## 9. Dev Commands (Sprint 002)
@@ -1226,7 +1269,8 @@ rare and is **noted, not guarded**.
 | `kpidash:cmd:lamps:period` | STRING (decimal integer, seconds) | manual (redis-cli) | dashboard | none |
 
 The footer's lamp panel shows one machine at a time (the Altair 8800, the
-PDP-8/I, then the one-tape machine) and switches to the next after this many
+PDP-8/I, the one-tape machine, then the-signal's panel, §8l) and switches to
+the next after this many
 seconds. Unlike the
 other keys in this section it is a knob, not a one-off: set it and leave it,
 with no TTL. The dashboard only reads it, on every 1 s poll.
@@ -1244,9 +1288,12 @@ with no TTL. The dashboard only reads it, on every 1 s poll.
   the one that fits stays on without restarting. Each machine starts from reset
   when it comes on screen, and only the one on screen runs. For the one-tape
   machine, "reset" means reloading its count (§9.8), not zero. It is also
-  skipped until the dashboard has read that count once.
-- The tick is every 500 ms for the lamp machines and every 1000 ms for the
-  one-tape machine, so a change applies within one of those.
+  skipped until the dashboard has read that count once. the-signal's panel
+  is skipped until a record has been read in this run, and its motion picks
+  up where it left off rather than restarting.
+- The tick is every 500 ms for the lamp machines, every 1000 ms for the
+  one-tape machine, and the-signal's scene's `redraw_ms` (floored at
+  250, at most 1000) for its panel, so a change applies within one of those.
 
 ```bash
 # Fast switch: a minute each (rpi53's Redis needs auth)

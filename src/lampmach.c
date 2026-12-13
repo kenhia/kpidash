@@ -7,6 +7,7 @@
 
 #include "altair.h"
 #include "pdp8.h"
+#include "sigpanel.h"
 #include "tape.h"
 
 /* The mock-ups' mix(): per channel, rounded half up. */
@@ -37,8 +38,24 @@ uint32_t lm_catchup_ms(uint32_t redraw_ms) { return redraw_ms * 6 / 5; }
 
 int lm_font_px(int font) {
     static const int PX[LM_NFONTS] = {[LM_FONT_20] = 20, [LM_FONT_24] = 24, [LM_FONT_14] = 14,
-                                      [LM_FONT_16] = 16};
+                                      [LM_FONT_16] = 16, [LM_FONT_36] = 36};
     return font >= 0 && font < LM_NFONTS ? PX[font] : 24;
+}
+
+static int utf8_len(const char *t);
+
+static lm_text_width_fn g_text_width;
+
+void lm_set_text_width(lm_text_width_fn fn) { g_text_width = fn; }
+
+int lm_text_width(const char *text, int font, int letter_space) {
+    if (!text || !*text)
+        return 0;
+    if (g_text_width)
+        return g_text_width(text, font, letter_space);
+    /* Montserrat Bold averages about 0.62 em a character. */
+    int n = utf8_len(text);
+    return (n * lm_font_px(font) * 62 + 50) / 100 + (n - 1) * letter_space;
 }
 
 /* ---- Scenes (sprint 053) ---- */
@@ -47,7 +64,9 @@ void lm_scene_clear(lm_scene_t *s) {
     s->nprims = 0;
     s->nclips = 0;
     s->pool_used = 0;
+    s->pts_used = 0;
     s->overflow = false;
+    s->offscreen = 0;
 }
 
 int lm_scene_clip(lm_scene_t *s, int x, int y, int w, int h) {
@@ -134,6 +153,51 @@ lm_prim_t *lm_scene_text(lm_scene_t *s, const char *text, int x, int base, int f
     return p;
 }
 
+lm_prim_t *lm_scene_poly(lm_scene_t *s, const int16_t (*xy)[2], int npts, bool close, int width,
+                         uint32_t rgb, bool glow) {
+    if (npts < 2 || s->pts_used + npts > LM_POINT_POOL) {
+        s->overflow = s->overflow || npts >= 2;
+        return NULL;
+    }
+    lm_prim_t *p = add_prim(s, LM_P_POLY, width, rgb, glow);
+    if (!p)
+        return NULL;
+    memcpy(s->pts[s->pts_used], xy, (size_t)npts * sizeof(xy[0]));
+    p->pts = (uint16_t)s->pts_used;
+    p->npts = (uint16_t)npts;
+    p->close = close;
+    s->pts_used += npts;
+    /* x0..y1 hold the box, so a diff or a cull never walks the points */
+    int lx = xy[0][0], hx = lx, ly = xy[0][1], hy = ly;
+    for (int i = 1; i < npts; i++) {
+        lx = xy[i][0] < lx ? xy[i][0] : lx, hx = xy[i][0] > hx ? xy[i][0] : hx;
+        ly = xy[i][1] < ly ? xy[i][1] : ly, hy = xy[i][1] > hy ? xy[i][1] : hy;
+    }
+    p->x0 = (int16_t)lx, p->y0 = (int16_t)ly, p->x1 = (int16_t)hx, p->y1 = (int16_t)hy;
+    return p;
+}
+
+lm_prim_t *lm_scene_dot(lm_scene_t *s, int cx, int cy, int diameter, uint32_t rgb) {
+    lm_prim_t *p = add_prim(s, LM_P_DOT, 0, rgb, false);
+    if (p) {
+        p->x0 = (int16_t)cx, p->y0 = (int16_t)cy;
+        p->r = (int16_t)(diameter < 1 ? 1 : diameter);
+    }
+    return p;
+}
+
+lm_prim_t *lm_scene_cells(lm_scene_t *s, const char *text, int cx0, int mid, int pitch16,
+                          int font, uint32_t rgb) {
+    lm_prim_t *p = lm_scene_text(s, text, cx0, mid, font, LM_AL_CENTRE, 0, rgb);
+    if (p) {
+        p->kind = LM_P_CELLS;
+        p->r = (int16_t)pitch16;
+    }
+    return p;
+}
+
+uint32_t lm_mix(uint32_t a, uint32_t b, int percent) { return mix(a, b, percent / 100.0); }
+
 uint32_t lm_glow_rgb(uint32_t card, uint32_t rgb) { return mix(card, rgb, LM_GLOW_MIX / 100.0); }
 
 static lm_rect_t span(int x0, int y0, int x1, int y1) { /* inclusive corners, any order */
@@ -187,6 +251,22 @@ lm_rect_t lm_prim_bbox(const lm_scene_t *s, const lm_prim_t *p) {
         r = grow(join(a, span(p->x2, p->y2, p->x2, p->y2)), 2);
         break;
     }
+    case LM_P_POLY: /* the box add_prim's caller stored */
+        r = grow(span(p->x0, p->y0, p->x1, p->y1), pad);
+        break;
+    case LM_P_DOT: {
+        int lo = p->r / 2;
+        r = grow(span(p->x0 - lo, p->y0 - lo, p->x0 - lo + p->r - 1, p->y0 - lo + p->r - 1), 2);
+        break;
+    }
+    case LM_P_CELLS: { /* each glyph inside its cell, give or take a pixel or two */
+        int px = lm_font_px(p->font), n = utf8_len(lm_prim_text(s, p));
+        int half = (p->r / 16 > px ? p->r / 16 : px) / 2 + 2;
+        int x1 = lm_cell_x(p, n > 0 ? n - 1 : 0);
+        r = (lm_rect_t){(int16_t)(p->x0 - half), (int16_t)(p->y0 - px * 3 / 4),
+                        (int16_t)(x1 - p->x0 + 2 * half), (int16_t)(px * 3 / 2)};
+        break;
+    }
     default: { /* text, estimated generously */
         int px = lm_font_px(p->font);
         int w = utf8_len(lm_prim_text(s, p)) * (px * 3 / 4 + (p->letter_space > 0 ? p->letter_space : 0)) + px;
@@ -203,11 +283,17 @@ lm_rect_t lm_prim_bbox(const lm_scene_t *s, const lm_prim_t *p) {
 
 static bool prim_equal(const lm_scene_t *a, const lm_prim_t *p, const lm_scene_t *b,
                        const lm_prim_t *q) {
-    if (p->kind == LM_P_TEXT && q->kind == LM_P_TEXT) {
+    if ((p->kind == LM_P_TEXT || p->kind == LM_P_CELLS) && p->kind == q->kind) {
         lm_prim_t p2 = *p, q2 = *q;
         p2.text = q2.text = 0;
         return memcmp(&p2, &q2, sizeof(p2)) == 0 &&
                strcmp(lm_prim_text(a, p), lm_prim_text(b, q)) == 0;
+    }
+    if (p->kind == LM_P_POLY && q->kind == LM_P_POLY) {
+        lm_prim_t p2 = *p, q2 = *q;
+        p2.pts = q2.pts = 0;
+        return memcmp(&p2, &q2, sizeof(p2)) == 0 &&
+               memcmp(lm_prim_pts(a, p), lm_prim_pts(b, q), p->npts * sizeof(a->pts[0])) == 0;
     }
     return memcmp(p, q, sizeof(*p)) == 0;
 }
@@ -441,8 +527,45 @@ static const lm_machine_t TAPE = {
     .available = tape_available_cb,
 };
 
+/* ---- the-signal's panel (sprint 054), behind the same interface ----
+ *
+ * The record arrives through the poll (sig_observe in redis.c); the machine
+ * only lays out and draws what is there. Its motion clock runs while it is
+ * on screen, and resetting it on each showing would make a scene restart
+ * every time it comes round, so `reset` leaves it alone. */
+
+static int g_sig_w;
+
+static void sig_reset_cb(void) {}
+
+static void sig_advance_cb(uint32_t ms, float *frac) {
+    (void)frac;
+    sig_advance(ms);
+}
+
+static void sig_layout_cb(int free_w, lm_layout_t *o) {
+    memset(o, 0, sizeof(*o));
+    g_sig_w = free_w;
+    o->drawable = sig_drawable(free_w);
+}
+
+static void sig_scene_cb(lm_scene_t *out) { sig_scene(g_sig_w, out, NULL); }
+
+static bool sig_available_cb(void) { return sig_record() != NULL; }
+
+static const lm_machine_t SIGNAL = {
+    .name = "the-signal",
+    .card_rgb = SIG_BG_RGB,
+    .reset = sig_reset_cb,
+    .advance = sig_advance_cb,
+    .layout = sig_layout_cb,
+    .scene = sig_scene_cb,
+    .redraw_ms = sig_redraw_ms,
+    .available = sig_available_cb,
+};
+
 const lm_machine_t *const LM_MACHINES[LM_NMACHINES] = {
-    [LM_ALTAIR] = &ALTAIR, [LM_PDP8] = &PDP8, [LM_TAPE] = &TAPE};
+    [LM_ALTAIR] = &ALTAIR, [LM_PDP8] = &PDP8, [LM_TAPE] = &TAPE, [LM_SIGNAL] = &SIGNAL};
 
 /* ---- Rotation ---- */
 

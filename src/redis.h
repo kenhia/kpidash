@@ -239,6 +239,10 @@ void redis_poll_calendar(void);
 
 /* WI #4695: GET kdash:agents (read only; ksitrep's publisher owns it). */
 void redis_poll_agents(void);
+/* WI #5405 (sprint 054): GET kdash:signal:panel into sigpanel.c, read only --
+ * the-signal's server on kubsdb owns it (CD-35). Also hands sigpanel.c the wall
+ * clock its staleness is judged on. */
+void redis_poll_signal(void);
 /* Copy pending evict targets into out[] (up to max) and clear them; returns count. */
 int redis_take_evict_targets(evict_target_t *out, int max);
 
