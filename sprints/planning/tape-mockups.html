@@ -1,0 +1,355 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>One-tape Machine Panel Mock-up</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #11111b; --panel: #1e1e2e; --line: #313244;
+    --fg: #cdd6f4; --dim: #a6adc8; --faint: #6c7086; --accent: #fab387;
+  }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: Montserrat, "Segoe UI", system-ui, sans-serif; font-size: 15px;
+    padding-block: 20px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; text-wrap: balance; }
+  h2 { font-size: 16px; margin: 22px 0 6px; }
+  p.note, ul.note { color: var(--dim); margin: 0 0 12px; max-width: 80ch; line-height: 1.5; }
+  ul.note li { margin-bottom: 4px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-bottom: 16px; }
+  .controls label { display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+    letter-spacing: .06em; text-transform: uppercase; color: var(--faint); min-width: 0; }
+  select { font: inherit; font-size: 14px; color: var(--fg);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .stage { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: #181825; }
+  canvas { display: block; }
+  .readout { color: var(--dim); margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .readout b { color: var(--fg); font-weight: 600; }
+  b.rec { color: var(--accent); }
+</style>
+
+<h1>One-tape machine, the third machine in the lamp panel's rotation</h1>
+<p class="note">The strip is the bottom 276 pixels of the 3840-wide panel at real size, as in
+<code>pdp8-mockups.html</code>. The machine is the-signal's binary counter (WI 5381), copied
+transition for transition. It shows the count it reloads from Redis: the tape is written with
+binary(count), the head starts on cell 0 in q0 (RETURN), and it counts only while it is on screen.
+Every colour on this canvas is opaque — translucency is pre-mixed against the background — so what
+you see is what LVGL can draw cheaply on the Pi. Defaults are the recommendations, marked ◆.</p>
+
+<div class="controls">
+  <label>Status cards <select id="n"></select></label>
+  <label>Frame <select id="frame">
+    <option value="signal" selected>◆ the-signal: orange border + corner brackets</option>
+    <option value="plain">Plain card, no border</option>
+  </select></label>
+  <label>Glow <select id="glow">
+    <option value="two" selected>◆ two-pass, active parts only</option>
+    <option value="twoall">two-pass on everything</option>
+    <option value="flat">flat lines, no glow</option>
+    <option value="blur">prototype canvas blur (not possible on the Pi)</option>
+  </select></label>
+  <label>Step every <select id="period">
+    <option value="1000" selected>◆ 1000 ms (on the 1 s tick)</option>
+    <option value="1250">1250 ms</option>
+    <option value="1500">1500 ms</option>
+  </select></label>
+  <label>Tape motion <select id="motion">
+    <option value="cut" selected>◆ cut: one redraw per step</option>
+    <option value="ease">eased over 3 frames (4 redraws per step)</option>
+  </select></label>
+  <label>Edge just taken <select id="flash">
+    <option value="hold" selected>◆ white until the next step</option>
+    <option value="fade">fades over 0.2 s (2 extra redraws)</option>
+  </select></label>
+  <label>Arrowheads <select id="arrows">
+    <option value="small" selected>◆ small</option>
+    <option value="none">none (as the prototype)</option>
+  </select></label>
+  <label>Reloaded count <select id="start">
+    <option value="0">0 (fresh tape)</option>
+    <option value="11">11</option>
+    <option value="1000003" selected>1,000,003 (about two months)</option>
+    <option value="6300000">6,300,000 (about a year)</option>
+  </select></label>
+  <label>Demo speed <select id="speed">
+    <option value="1" selected>real</option>
+    <option value="8">8× (to watch a carry)</option>
+  </select></label>
+  <label>View at <select id="scale">
+    <option value="0.5" selected>50% (as from the chair)</option>
+    <option value="1">100% (real pixels)</option>
+  </select></label>
+</div>
+
+<div class="stage"><canvas id="c" width="3840" height="276"></canvas></div>
+<div class="readout" id="readout"></div>
+
+<h2>What this settles, and what the C does</h2>
+<ul class="note">
+  <li><b>Size.</b> The prototype's widget is about 175 px tall; the panel is 240. Everything is scaled
+    by 1.5 and snapped to the repo's fonts (Montserrat Bold 14/16/20/24): cells 42 px on a 42 px
+    pitch, symbols 24 px, state names 20 px, edge labels 16 px, captions 14 px, circles of radius 28.</li>
+  <li><b>Widths.</b> Free width 730 px or more: tape and state diagram (the diagram takes 38% of the
+    inner width, at most 315 px). 240 to 729 px: the tape alone, and the count drops under the title.
+    Under 240 px: not drawable, and the rotation skips the machine.</li>
+  <li><b>Glyphs.</b> → and ␣ are not in the repo's fonts. The arrow and the blank symbol in the edge
+    labels are drawn as lines, so no font is regenerated. The blank cell's middle dot · is in the font.</li>
+  <li><b>Glow.</b> One shared helper: the line drawn first 6 px wider at 28% over the background, then the
+    line. Only the active parts glow (head, the cell under it, the current state, the edge just taken);
+    idle parts are flat at 60%. The-signal's panel (WI 5405) reuses the helper.</li>
+  <li><b>Redraws.</b> The machine chooses its own redraw period: 1000 ms, one per step, with the
+    recommended cut and held flash. Each step repaints the tape strip, the diagram and the count, not the
+    title or frame.</li>
+</ul>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const cv = $('c'), g = cv.getContext('2d');
+  // The real strip: 220x240 cards on a 228 px pitch from x 24, ending at x 3816, top at y 18 of the strip.
+  const W = 3840, H = 276, CARD_W = 220, CARD_H = 240, PITCH = 228, BAR_X = 24, BAR_END = 3816, BAR_Y = 18;
+  const nSel = $('n');
+  for (let i = 6; i <= 15; i++) nSel.add(new Option(i + (i === 12 ? ' (today)' : ''), i, i === 12, i === 12));
+
+  // URL parameters set controls, for stills: ?n=14&start=0&frame=plain ...
+  const qs = new URLSearchParams(location.search);
+  for (const [k, v] of qs) if ($(k) && $(k).tagName === 'SELECT') $(k).value = v;
+
+  // ---- colours (the-signal's) ----
+  const BG = '#06080c', OR = '#ff9a2e', CY = '#29e0e6', WHITE = '#ffffff', DIMTX = '#6c8696',
+        BLANK = '#3a4a52', EDGE_TX = '#8a6a45', STATE_TX = '#b98a55';
+  const mix = (a, b, t) => {
+    const p = (h, i) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+    return '#' + [0, 1, 2].map(i => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t).toString(16).padStart(2, '0')).join('');
+  };
+  const IDLE_OR = mix(BG, OR, 0.6), CELL_OR = mix(BG, OR, 0.55);
+  const FONT = (px) => `700 ${px}px Montserrat, sans-serif`;
+
+  // ---- the machine, exactly as the-signal's tmStep ----
+  let tm;
+  function restore(count) {
+    tm = { tape: {}, pos: 0, st: 1, n: count, edge: '', vis: 0, flash: 0, steps: 0 };
+    if (count > 0) {
+      for (let k = 0, c = count; c > 0; k++, c = Math.floor(c / 2)) tm.tape[-k] = String(c % 2);
+      tm.st = 0;                                  // q0 RETURN: walk right to the blank, turn, carry
+    }
+    tm.vis = tm.pos;
+  }
+  function step() {
+    const sym = tm.tape[tm.pos];
+    if (tm.st === 1) {
+      if (sym === '1') { tm.tape[tm.pos] = '0'; tm.pos--; tm.edge = '11'; }
+      else { tm.tape[tm.pos] = '1'; tm.pos++; tm.st = 0; tm.n++; tm.edge = '10'; }
+    } else {
+      if (sym === undefined) { tm.pos--; tm.st = 1; tm.edge = '01'; }
+      else { tm.pos++; tm.edge = '00'; }
+    }
+    tm.flash = 1; tm.steps++;
+  }
+
+  // ---- layout, in the panel's frame (0,0 = its top-left; 240 tall) ----
+  const PAD = 22, CS = 42, CY0 = 118, R = 28, QY = 126, TITLE_BASE = 40, DIAG_GAP = 16;
+  function layout(n) {
+    const x0 = BAR_X + n * PITCH, w = BAR_END - x0, inner = w - PAD * 2;
+    if (w < 240) return { mode: 'none', x0, w };
+    const dwWant = Math.min(315, Math.round(inner * 0.38));
+    const full = w >= 730;
+    const dw = full ? dwWant : 0, tw = full ? inner - dw - DIAG_GAP : inner;
+    const L = { mode: full ? 'full' : 'tape', x0, w, inner, tw, dw,
+      tx: PAD, cx: PAD + Math.round(tw / 2),
+      countLow: !full };                          // the count goes under the title when narrow
+    if (full) {
+      const ox = PAD + tw + DIAG_GAP;
+      L.q = [[Math.round(ox + dw * 0.26), QY], [Math.round(ox + dw * 0.74), QY]];
+    }
+    return L;
+  }
+
+  // ---- drawing helpers: every colour opaque ----
+  let glowMode = 'two';
+  // A stroke, with or without glow. `strong` marks an active part.
+  function stroke(path, col, width, strong) {
+    const glowOn = glowMode === 'twoall' || (glowMode === 'two' && strong);
+    if (glowMode === 'blur') {
+      g.save(); g.shadowColor = col; g.shadowBlur = strong ? 14 : 3;
+      g.strokeStyle = col; g.lineWidth = width; path(); g.stroke(); g.restore(); return;
+    }
+    if (glowOn) {                                 // the helper: 6 px wider at 28% first
+      g.strokeStyle = mix(BG, col, 0.28); g.lineWidth = width + 6; g.lineJoin = 'round'; g.lineCap = 'round';
+      path(); g.stroke();
+    }
+    g.strokeStyle = col; g.lineWidth = width; g.lineJoin = 'miter'; g.lineCap = 'butt';
+    path(); g.stroke();
+  }
+  function text(t, x, y, px, col, align = 'center', base = 'middle', ls = 0) {
+    g.font = FONT(px); g.fillStyle = col; g.textAlign = align; g.textBaseline = base;
+    if (ls) g.letterSpacing = ls + 'px';
+    g.fillText(t, x, y); g.letterSpacing = '0px';
+  }
+  // Edge labels mix text with two glyphs the fonts lack, drawn as lines: '>' is →, '_' is ␣.
+  function richLabel(spec, cx, cy, px, col) {
+    g.font = FONT(px);
+    const parts = spec.split(/([>_])/).filter(Boolean);
+    const wOf = (p) => p === '>' ? 14 : p === '_' ? 11 : g.measureText(p).width;
+    let x = cx - parts.reduce((s, p) => s + wOf(p) + (p === '>' || p === '_' ? 2 : 0), 0) / 2;
+    for (const p of parts) {
+      if (p === '>') {
+        g.strokeStyle = col; g.lineWidth = 2; g.beginPath();
+        g.moveTo(x + 1, cy); g.lineTo(x + 13, cy); g.moveTo(x + 8, cy - 4); g.lineTo(x + 13, cy); g.lineTo(x + 8, cy + 4); g.stroke();
+        x += 16;
+      } else if (p === '_') {
+        g.strokeStyle = col; g.lineWidth = 2; g.beginPath();
+        g.moveTo(x + 1, cy + 1); g.lineTo(x + 1, cy + 5); g.lineTo(x + 11, cy + 5); g.lineTo(x + 11, cy + 1); g.stroke();
+        x += 13;
+      } else { text(p, x, cy, px, col, 'left'); x += g.measureText(p).width; }
+    }
+  }
+  function arrowHead(x, y, ang, col) {
+    if ($('arrows').value !== 'small') return;
+    g.fillStyle = col; g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x - 9 * Math.cos(ang - 0.45), y - 9 * Math.sin(ang - 0.45));
+    g.lineTo(x - 9 * Math.cos(ang + 0.45), y - 9 * Math.sin(ang + 0.45));
+    g.closePath(); g.fill();
+  }
+
+  // ---- the panel ----
+  let L;
+  function drawCards() {
+    g.fillStyle = '#181825'; g.fillRect(0, 0, W, H);
+    const n = +nSel.value;
+    for (let i = 0; i < n; i++) {
+      const x = BAR_X + i * PITCH;
+      g.fillStyle = '#1e1e2e'; g.strokeStyle = i % 4 === 3 ? '#8a5f2b' : '#2f6b33'; g.lineWidth = 6;
+      g.beginPath(); g.roundRect(x + 3, BAR_Y + 3, CARD_W - 6, CARD_H - 6, 8); g.fill(); g.stroke();
+      g.fillStyle = '#585b70'; g.font = '600 22px Montserrat, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+      g.fillText('status', x + CARD_W / 2, BAR_Y + CARD_H / 2 + 8);
+    }
+  }
+  function drawPanel() {
+    if (L.mode === 'none') return;
+    g.save(); g.translate(L.x0, BAR_Y);
+    g.fillStyle = BG; g.beginPath(); g.roundRect(0, 0, L.w, CARD_H, 12); g.fill();
+    if ($('frame').value === 'signal') {
+      g.strokeStyle = mix(BG, OR, 0.6); g.lineWidth = 1; g.strokeRect(6.5, 6.5, L.w - 13, CARD_H - 13);
+      g.strokeStyle = OR; g.lineWidth = 3; g.beginPath();
+      g.moveTo(5, 25); g.lineTo(5, 5); g.lineTo(25, 5);
+      g.moveTo(L.w - 25, CARD_H - 5); g.lineTo(L.w - 5, CARD_H - 5); g.lineTo(L.w - 5, CARD_H - 25); g.stroke();
+    }
+    text('ONE-TAPE MACHINE', PAD, TITLE_BASE, 16, OR, 'left', 'alphabetic', 5);
+    const cnt = 'count ' + tm.n.toLocaleString('en-US');
+    if (L.countLow) text(cnt, PAD, TITLE_BASE + 24, 16, DIMTX, 'left', 'alphabetic');
+    else text(cnt, L.w - PAD, TITLE_BASE, 16, DIMTX, 'right', 'alphabetic');
+    if (!L.countLow) text('EMULATED', PAD, TITLE_BASE + 22, 14, DIMTX, 'left', 'alphabetic');
+
+    // tape, clipped to its area
+    g.save(); g.beginPath(); g.rect(L.tx, 0, L.tw, CARD_H); g.clip();
+    const half = L.tw / CS / 2, a = Math.floor(tm.vis - half) - 1, b = Math.ceil(tm.vis + half) + 1;
+    for (let p = a; p <= b; p++) {
+      const px = L.cx + (p - tm.vis) * CS, sym = tm.tape[p], head = p === tm.pos;
+      stroke(() => { g.beginPath(); g.rect(px - CS / 2 + 3, CY0 - CS / 2 + 3, CS - 6, CS - 6); },
+             head ? OR : CELL_OR, 2, head);
+      if (sym === undefined) text('·', px, CY0 + 1, 24, BLANK);
+      else text(sym, px, CY0 + 1, 24, WHITE);
+    }
+    g.restore();
+    // head: box, triangle, label — fixed at the centre of the tape area
+    const cx = L.cx;
+    stroke(() => { g.beginPath(); g.rect(cx - CS / 2 - 3, CY0 - CS / 2 - 3, CS + 6, CS + 6); }, CY, 2, true);
+    stroke(() => { g.beginPath(); g.moveTo(cx, CY0 + CS / 2 + 8); g.lineTo(cx - 13, CY0 + CS / 2 + 30);
+                   g.lineTo(cx + 13, CY0 + CS / 2 + 30); g.closePath(); }, CY, 2, true);
+    text('HEAD', cx, CY0 + CS / 2 + 50, 14, DIMTX);
+
+    if (L.mode === 'full') drawDiagram();
+    g.restore();
+  }
+  function drawDiagram() {
+    const q = L.q, mx = (q[0][0] + q[1][0]) / 2;
+    const arc = (k, path, head, lab, lx, ly) => {
+      const on = tm.edge === k && tm.flash > 0;
+      const col = on ? WHITE : IDLE_OR;
+      stroke(path, col, 2, on);
+      if (head) arrowHead(head[0], head[1], head[2], col);
+      richLabel(lab, lx, ly, 16, on ? WHITE : EDGE_TX);
+    };
+    // self-loops above each state; the arrowhead lands back on the circle
+    for (const [i, k, lab] of [[0, '00', '0|1,R'], [1, '11', '1>0,L']]) {
+      const lx = q[i][0], ly = q[i][1] - R - 13;
+      const endA = Math.PI * 2.25;
+      arc(k, () => { g.beginPath(); g.arc(lx, ly, 15, Math.PI * 0.75, endA); },
+          [lx + 15 * Math.cos(endA), ly + 15 * Math.sin(endA), endA + Math.PI / 2 + 0.35], lab, lx, q[i][1] - R - 42);
+    }
+    // q0 -> q1 across the top, q1 -> q0 across the bottom
+    const ax = q[1][0] - R, ay = q[1][1] - 9, bx = q[0][0] + R, by = q[0][1] + 9;
+    arc('01', () => { g.beginPath(); g.moveTo(q[0][0] + R, q[0][1] - 9); g.quadraticCurveTo(mx, q[0][1] - 33, ax, ay); },
+        [ax, ay, Math.atan2(ay - (q[0][1] - 33), ax - mx)], '_,L', mx, q[0][1] - 36);
+    arc('10', () => { g.beginPath(); g.moveTo(q[1][0] - R, q[1][1] + 9); g.quadraticCurveTo(mx, q[1][1] + 33, bx, by); },
+        [bx, by, Math.atan2(by - (q[1][1] + 33), bx - mx)], '0|_>1,R', mx, q[0][1] + 38);
+    const names = ['q0', 'q1'], sub = ['RETURN', 'CARRY'];
+    for (let i = 0; i < 2; i++) {
+      const on = tm.st === i;
+      stroke(() => { g.beginPath(); g.arc(q[i][0], q[i][1], R, 0, Math.PI * 2); }, on ? CY : IDLE_OR, 2, on);
+      text(names[i], q[i][0], q[i][1] + 1, 20, on ? WHITE : STATE_TX);
+      text(sub[i], q[i][0], q[i][1] + R + 36, 14, DIMTX);
+    }
+  }
+
+  let redraws = [], lastStep = 0, frames = [];
+  function redraw(ts) { drawCards(); drawPanel(); redraws.push(ts); }
+  function setup() {
+    L = layout(+nSel.value);
+    glowMode = $('glow').value;
+    cv.style.width = W * +$('scale').value + 'px';
+    redraw(performance.now());
+    readout();
+  }
+  function readout() {
+    const what = { full: 'tape and state diagram', tape: 'tape only' };
+    const r = redraws.filter(t => t > performance.now() - 5000).length / 5;
+    $('readout').innerHTML = L.mode === 'none'
+      ? `Free width <b>${L.w} px</b>: too narrow, not drawable — the rotation skips this machine.`
+      : `Free width <b>${L.w} px</b> · <b>${what[L.mode]}</b> · about <b>${Math.floor(L.tw / CS)}</b> cells visible`
+        + ` · count <b>${tm.n.toLocaleString('en-US')}</b> · <b>${tm.steps}</b> transitions since reload`
+        + ` · redraws <b>${r.toFixed(1)}/s</b>`;
+  }
+
+  // Animation: only redraw at the instants the C would.
+  function tick(ts) {
+    const period = +$('period').value / +$('speed').value;
+    if (!lastStep) lastStep = ts;
+    if (ts - lastStep >= period) {
+      lastStep = ts; const from = tm.pos; step(); frames = [];
+      if ($('motion').value === 'ease') {
+        tm.vis = from;
+        for (let k = 1; k <= 3; k++) frames.push({ at: ts + k * 70, vis: from + (tm.pos - from) * [0.6, 0.9, 1][k - 1] });
+      } else tm.vis = tm.pos;
+      if ($('flash').value === 'fade') { frames.push({ at: ts + 100, flash: 0.5 }); frames.push({ at: ts + 200, flash: 0 }); }
+      frames.sort((a, b) => a.at - b.at);
+      redraw(ts); readout();
+    }
+    while (frames.length && frames[0].at <= ts) {
+      const f = frames.shift();
+      if ('vis' in f) tm.vis = f.vis;
+      if ('flash' in f) tm.flash = f.flash;
+      redraw(ts);
+    }
+    if (!window.__frozen) requestAnimationFrame(tick);
+  }
+
+  // For stills: advance k transitions with no animation and redraw.
+  window.__steps = (k) => { for (let i = 0; i < k; i++) step(); tm.vis = tm.pos; setup(); };
+
+  for (const id of ['n', 'glow', 'frame', 'arrows', 'scale']) $(id).addEventListener('input', setup);
+  $('start').addEventListener('input', () => { restore(+$('start').value); setup(); });
+  restore(+$('start').value);
+  window.__frozen = qs.has('still');
+  setup();
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(setup);
+  if (qs.has('steps')) window.__steps(+qs.get('steps'));
+  requestAnimationFrame(tick);
+})();
+</script>
