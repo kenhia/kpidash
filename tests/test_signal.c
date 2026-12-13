@@ -238,17 +238,20 @@ static void test_stale(void) {
 /* ---- motion ---- */
 
 static void test_clock(void) {
-    CHECK(load("quiet")); /* redraw 250 */
-    CHECK(sig_step_ms() == 250 && sig_redraw_ms() == 250);
-    sig_advance(260);
-    CHECK(fabs(sig_time_s() - 0.25) < 1e-9);
+    /* Asks 250: drawn at the floor, SIG_REDRAW_MIN_MS (1000 since the
+     * sprint 054 measurement on rpi53). */
+    const double step = SIG_REDRAW_MIN_MS / 1000.0;
+    CHECK(load("quiet"));
+    CHECK(sig_step_ms() == SIG_REDRAW_MIN_MS && sig_redraw_ms() == SIG_REDRAW_MIN_MS);
+    sig_advance(SIG_REDRAW_MIN_MS + 10);
+    CHECK(fabs(sig_time_s() - step) < 1e-9);
     sig_advance(10);
-    CHECK(fabs(sig_time_s() - 0.25) < 1e-9); /* read in whole steps */
-    sig_advance(230);
-    CHECK(fabs(sig_time_s() - 0.5) < 1e-9);
+    CHECK(fabs(sig_time_s() - step) < 1e-9); /* read in whole steps */
+    sig_advance(SIG_REDRAW_MIN_MS - 20);
+    CHECK(fabs(sig_time_s() - 2 * step) < 1e-9);
 
-    CHECK(load("layer1")); /* redraw 500: one cell, 16 px at 32 px/s */
-    CHECK(sig_step_ms() == 500 && sig_redraw_ms() == 500);
+    CHECK(load("layer1")); /* asks 500 */
+    CHECK(sig_step_ms() == (500 > SIG_REDRAW_MIN_MS ? 500 : SIG_REDRAW_MIN_MS));
 
     /* the floor and the ceiling */
     CHECK(load("belt")); /* asks 100 */
@@ -667,7 +670,7 @@ static void test_repaint(void) {
     sig_scene(w, &S2, NULL);
     lm_rect_t d[LM_MAX_DIRTY];
     CHECK(lm_scene_diff(&S, &S2, d, LM_MAX_DIRTY) == 0); /* unchanged: nothing */
-    sig_advance(500);
+    sig_advance(sig_step_ms());
     sig_scene(w, &S2, NULL);
     int n = lm_scene_diff(&S, &S2, d, LM_MAX_DIRTY);
     CHECK(n >= 1);

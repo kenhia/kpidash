@@ -61,7 +61,7 @@
  * The panel itself ticks at least every SIG_TICK_MAX_MS so the diamond keeps
  * its rhythm and a stale age stays current; an unchanged scene repaints
  * nothing between its own steps. */
-#define SIG_REDRAW_MIN_MS 250
+#define SIG_REDRAW_MIN_MS 1000
 #define SIG_TICK_MAX_MS 1000
 
 /* the-signal's colours: the mock-up's BG, MUTED, FAINT, ORANGE, GREEN */
